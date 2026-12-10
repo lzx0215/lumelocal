@@ -75,7 +75,7 @@ test('dock state reducer tracks saving, results and errors',()=>{
   let state=reduce(initialState(),{type:'request',scope:'dock',key:'enabled',value:true});
   assert.equal(state.dockStatus,'saving');
   state=reduce(state,{type:'host',message:snapshot({enabled:true,running:true,pinned:2,result:'applied',saved:true,loadStatus:'loaded'})});
-  assert.equal(state.dockStatus,'saved');assert.deepEqual(state.dock,{screen:1,screenCount:1,enabled:true,running:true,material:'liquid-glass',reflection:false,reflectionRatio:50,reflectionTransparency:50,showRunning:true,runningPreview:false,animation:false,animateRestore:true,animateLaunch:true,animateClose:true,animationDuration:400,showStartMenu:true,launchpadEnabled:true,edge:'bottom',systemTray:false,summonEnabled:false,summonMode:'shortcut',summonShortcutCode:0,summonHotkeyRegistered:false,iconScale:100,position:50,positionMode:'center',positionOffset:0,bottomOffset:0,iconSpacing:10,launchpadScale:100,launchpadIconScale:100,pinned:2,added:0});
+  assert.equal(state.dockStatus,'saved');assert.deepEqual(state.dock,{screen:1,screenCount:1,enabled:true,running:true,material:'liquid-glass',reflection:false,reflectionRatio:50,reflectionTransparency:50,showRunning:true,runningPreview:false,animation:false,animateRestore:true,animateLaunch:true,animateClose:true,animationDuration:400,showStartMenu:true,launchpadEnabled:true,edge:'bottom',systemTray:false,summonEnabled:false,fixed:false,summonMode:'shortcut',summonShortcutCode:0,summonHotkeyRegistered:false,iconScale:100,position:50,positionMode:'center',positionOffset:0,bottomOffset:0,iconSpacing:10,launchpadScale:100,launchpadIconScale:100,pinned:2,added:0});
   state=reduce(state,{type:'host',message:snapshot({error:'limit'})});
   assert.equal(state.dockStatus,'error');assert.match(dockStatus(state),/上限/);
   assert.equal(reduce(initialState(),{type:'unavailable',scope:'all'}).dockStatus,'unavailable');
@@ -299,4 +299,24 @@ test('Dock layout settings send validated values and keep their state',()=>{
   assert.ok(page.indexOf('id="dock-position-offset"')<page.indexOf('id="dock-bottom-offset"'));
   assert.match(page,/data-dock-position-offset-row[^>]*>/);
   assert.match(page,/id="dock-bottom-offset"/);
+});
+
+test('Fixed Dock toggle validates, dispatches commands, and disables summon controls when active',()=>{
+  assert.equal(initialState().dock.fixed,false);
+  assert.equal(validDockState(snapshot({fixed:true})),true);
+  assert.equal(validDockState(snapshot({fixed:false})),true);
+  assert.equal(validDockState(snapshot({fixed:'true'})),false);
+  const sent=[],bridge=createBridge({postMessage:value=>sent.push(value)});
+  assert.equal(bridge.send('dock','fixed',true),true);
+  assert.equal(bridge.send('dock','fixed',false),true);
+  assert.equal(bridge.send('dock','fixed','yes'),false);
+  assert.deepEqual(sent,['v1|dock|fixed|true','v1|dock|fixed|false']);
+  const fixedState=reduce(initialState(),{type:'host',message:snapshot({fixed:true,summonEnabled:true,summonMode:'edge'})});
+  assert.equal(fixedState.dock.fixed,true);
+  const dockTabHtml=dockPage(fixedState,'dock');
+  assert.match(dockTabHtml,/aria-checked="true"[^>]*data-action="dock-fixed"/);
+  const settingsTabHtml=dockPage(fixedState,'settings');
+  assert.match(settingsTabHtml,/data-action="dock-summon-enabled"[^>]*disabled/);
+  assert.match(settingsTabHtml,/data-dock-summon-mode-row hidden/);
+  assert.match(settingsTabHtml,/data-dock-summon-fixed-hint/);
 });

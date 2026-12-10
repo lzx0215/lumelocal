@@ -11,6 +11,16 @@ namespace lume::dock {
 // The control center at the Dock's right end (Kind::SystemTray), shown while
 // Preferences::controlCenter is on. Paired with systemTrayAvailable in ui/dock.js.
 inline constexpr bool SystemTrayAvailable = true;
+inline constexpr std::string_view ControlWifi = "control:wifi";
+inline constexpr std::string_view ControlBluetooth = "control:bluetooth";
+inline constexpr std::string_view ControlHotspot = "control:hotspot";
+inline constexpr std::string_view ControlAirplane = "control:airplane";
+inline constexpr std::string_view ControlVolume = "control:volume";
+inline constexpr std::string_view ControlBrightness = "control:brightness";
+inline constexpr std::string_view ControlTray = "control:tray";
+inline constexpr std::string_view ControlSettings = "control:settings";
+inline constexpr std::string_view ControlDesktop = "control:desktop";
+inline constexpr std::size_t ControlItemCount = 9;
 inline constexpr std::size_t MaxPinned = 32, MaxAdded = 200, MaxOrder = 1000,
                                  MaxPreferencesBytes = 512 * 1024, MaxCollections = 32;
 inline constexpr int Columns = 7, Rows = 3, PageSize = Columns * Rows;
@@ -73,6 +83,7 @@ struct Preferences {
     Edge edge = Edge::Bottom;
     int screen = -1;
     bool summonEnabled = false;
+    bool fixed = false;
     SummonMode summonMode = SummonMode::Shortcut;
     unsigned summonShortcutCode = DefaultSummonShortcutCode;
     int iconScale = DefaultIconScale;

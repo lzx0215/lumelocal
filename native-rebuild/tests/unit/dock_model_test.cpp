@@ -204,11 +204,13 @@ int main() {
         Preferences tray;
         Check(tray.controlCenter, "the control center is on by default");
         const auto withTray = DockItems({}, {}, {}, key, true, 0, {}, true);
-        Check(withTray.size() == 4 && withTray[2].kind == Kind::Separator &&
-              withTray[3].kind == Kind::SystemTray && withTray.back().name == "控制中心",
-              "control center stays at the far right behind a separator");
-        Check(!Movable(withTray.back()) && !Removable(withTray.back()),
-              "system tray is fixed and cannot be removed by dragging");
+        Check(withTray.size() == 3 + ControlItemCount && withTray[2].kind == Kind::Separator &&
+              withTray[3].kind == Kind::SystemTray && withTray[3].path == ControlWifi &&
+              withTray.back().kind == Kind::SystemTray && withTray.back().path == ControlDesktop,
+              "expanded control items stay at the far right behind a separator");
+        for (std::size_t i = 3; i < withTray.size(); ++i)
+            Check(!Movable(withTray[i]) && !Removable(withTray[i]),
+                  "expanded control items are fixed and cannot be removed by dragging");
         std::string encoded;
         Preferences reopened;
         tray.controlCenter = false;
@@ -218,13 +220,16 @@ int main() {
         Preferences old;
         Check(Decode(R"({"version":1,"enabled":true,"frosted":false,"pinned":[],"added":[],"systemTray":false})", old, key) && old.controlCenter &&
               DockItemsFor(old, {}, {}, key).back().kind == Kind::SystemTray,
-              "files from before the control center show it at the right end");
-        // Minimized-window thumbnails are appended later; the control center moves back to the end.
+              "files from before the control center show expanded controls at the right end");
+        // Minimized-window thumbnails are appended later; all expanded control items move back to the end.
         auto withWindows = DockItemsFor(old, {}, {}, key);
         withWindows.push_back({Kind::Window, "C:/Apps/a.exe", "A", false});
         KeepControlCenterLast(withWindows);
-        Check(withWindows.back().kind == Kind::SystemTray && withWindows[withWindows.size() - 2].kind == Kind::Separator,
-              "control center stays last after window thumbnails");
+        Check(withWindows.size() >= ControlItemCount + 2 &&
+              withWindows[withWindows.size() - ControlItemCount - 1].kind == Kind::Separator &&
+              withWindows[withWindows.size() - ControlItemCount].path == ControlWifi &&
+              withWindows.back().kind == Kind::SystemTray && withWindows.back().path == ControlDesktop,
+              "all expanded control items stay last after window thumbnails");
     }
     {
         Preferences visibility;
@@ -285,9 +290,10 @@ int main() {
               "hidden running section preserves pinned dots, shortcut targets, launcher association and minimized state");
         visibility.controlCenter = true;
         const auto centered = DockItemsFor(visibility, resolved, active, key, executable, true);
-        Check(centered.size() == 7 && centered[5].kind == Kind::Separator && centered[6].kind == Kind::SystemTray &&
+        Check(centered.size() == 6 + ControlItemCount && centered[5].kind == Kind::Separator &&
+              centered[6].kind == Kind::SystemTray && centered.back().path == ControlDesktop &&
               std::count_if(centered.begin(), centered.end(), [](const auto& item) { return item.kind == Kind::Separator; }) == 1,
-              "hidden running section retains only the control center's own separator");
+              "hidden running section retains only the control items separator");
         visibility.controlCenter = false;
         visibility.lumeVisible = false;
         const auto noLume = DockItemsFor(visibility, resolved, active, key, executable, true);
@@ -523,6 +529,23 @@ int main() {
               "unknown names and non-string Dock summon modes are rejected from preferences");
         Check(!Decode(R"({"version":1,"enabled":false,"frosted":false,"pinned":[],"added":[],"summonShortcutCode":371})", reopened, key),
               "reserved Dock summon shortcut is rejected from preferences");
+        Check(!defaults.fixed, "fixed Dock mode defaults to off");
+        Preferences fixedPrefs;
+        fixedPrefs.fixed = true;
+        std::string fixedEncoded;
+        Preferences fixedDecoded;
+        Check(Valid(fixedPrefs, key) && Encode(fixedPrefs, fixedEncoded) && Decode(fixedEncoded, fixedDecoded, key) &&
+              fixedDecoded.fixed, "fixed Dock mode round-trips through Encode/Decode");
+        Preferences legacyDecoded;
+        legacyDecoded.fixed = true;
+        Check(Decode(R"({"version":1,"enabled":false,"frosted":false,"pinned":[],"added":[]})", legacyDecoded, key) &&
+              !legacyDecoded.fixed, "legacy preferences without fixed default to false");
+        Check(!Decode(R"({"version":1,"enabled":false,"frosted":false,"pinned":[],"added":[],"fixed":"yes"})", reopened, key),
+              "non-boolean fixed field is rejected");
+        Check(lume::ui::ParsePageCommand(L"v1|dock|fixed|true") == lume::ui::PageCommand::DockFixedOn &&
+              lume::ui::ParsePageCommand(L"v1|dock|fixed|false") == lume::ui::PageCommand::DockFixedOff &&
+              lume::ui::ParsePageCommand(L"v1|dock|fixed|1") == lume::ui::PageCommand::Invalid,
+              "fixed Dock page commands parse strictly");
     }
     if (failures) return 1;
     std::cout << "dock model passed\n";

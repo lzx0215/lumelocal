@@ -988,6 +988,201 @@ int ExportDragImage(){
     session.Shutdown();Pump();Expect(callbacks==17,"each export gesture reached checked callback");
     std::cout<<"PASS organizer export alpha/size, Shell helper, cancellation, source preservation and GDI ownership\n";return 0;
 }
+int ClassificationRules(){
+    using namespace platform::windows;
+    Files ruleFiles;
+    const auto ruleRoot=UniqueTestDirectory(std::filesystem::temp_directory_path(),"lume-organizer-rules-");
+    const auto desktopDir=ruleRoot/L"Desktop";
+    std::filesystem::create_directories(desktopDir/L"WorkDir");
+    {std::ofstream(desktopDir/L"photo.png")<<"png";}
+    {std::ofstream(desktopDir/L"spec.pdf")<<"pdf";}
+    {std::ofstream(desktopDir/L"readme.txt")<<"txt";}
+    WriteShortcut(desktopDir/L"WorkDirLink.lnk",(desktopDir/L"WorkDir").wstring());
+    WriteShortcut(desktopDir/L"SpecLink.lnk",(desktopDir/L"spec.pdf").wstring());
+
+    shell::OrganizerSession session(GetModuleHandleW(nullptr),"rules.json",{},[]{},&ruleFiles,
+        [](HWND,const std::wstring&){return true;},{},true,{desktopDir.wstring()});
+    Expect(session.Restore(),"automatic desktop session starts with custom desktop root");
+    Expect(session.HandlePage(ui::PageCommand::OrganizerEnable).has_value(),"enable automatic desktop session");
+    const auto deadline=GetTickCount64()+8000;
+    while(GetTickCount64()<deadline){
+        Pump();
+        const auto* filesCol=organizer::Find(session.Snapshot(),"d0c00000-0000-4000-8000-000000000002");
+        if(filesCol&&filesCol->items.size()==6)break;
+        Sleep(20);
+    }
+    const auto* filesCol=organizer::Find(session.Snapshot(),"d0c00000-0000-4000-8000-000000000002");
+    Expect(filesCol&&filesCol->items.size()==6,"desktop scan discovers folder, files, and .lnk shortcuts");
+
+    const auto addReply=session.HandleCommand(LR"({"version":1,"scope":"organizer","action":"add-rule","name":"图片","presets":["images"],"extensions":[".psd"],"collectionId":""})");
+    Expect(addReply.has_value(),"add-rule returns state reply");
+    Expect(session.Snapshot().rules.size()==1,"add-rule persists rule");
+    const auto imgRuleId=session.Snapshot().rules[0].id;
+    const auto imgTabId=session.Snapshot().rules[0].collectionId;
+    Expect(organizer::Find(session.Snapshot(),imgTabId)->parent.empty()&&session.Handle(imgTabId)!=nullptr,
+        "add-rule defaults to creating a standalone organizer window");
+    Expect(organizer::Find(session.Snapshot(),imgTabId)->items.size()==1&&
+        organizer::Find(session.Snapshot(),imgTabId)->items[0].name=="photo.png",
+        "add-rule immediately migrates matching image from Files");
+
+    const auto docReply=session.HandleCommand(LR"({"version":1,"scope":"organizer","action":"add-rule","name":"文档与目录","presets":["documents","folders"],"extensions":[],"collectionId":"","targetMode":"tab"})");
+    Expect(docReply.has_value(),"second rule added as tab");
+    const auto docRuleId=session.Snapshot().rules[1].id;
+    const auto docTabId=session.Snapshot().rules[1].collectionId;
+    Expect(organizer::Find(session.Snapshot(),docTabId)->parent=="default",
+        "add-rule with targetMode=tab creates tab in primary host");
+    // WorkDir + spec.pdf + readme.txt + WorkDirLink.lnk + SpecLink.lnk = 5 items
+    Expect(organizer::Find(session.Snapshot(),docTabId)->items.size()==5,
+        "folders, documents and .lnk shortcuts targeting folder/pdf classify into rule tab");
+    Expect(nlohmann::json::parse(OrganizerUtf8(session.State())).value("canDetach",false),
+        "State() reports canDetach=true when primary host has multiple tabs");
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"detach-tab\",\"collectionId\":\""+OrganizerWide(docTabId)+L"\"}").has_value(),
+        "detach-tab splits tab into standalone window");
+    Expect(organizer::Find(session.Snapshot(),docTabId)->parent.empty()&&session.Handle(docTabId)!=nullptr,
+        "detach-tab opens standalone organizer window");
+
+    // move-rule: swap priority so docRuleId becomes first.
+    const std::wstring wDocRuleId=OrganizerWide(docRuleId);
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"move-rule\",\"id\":\""+wDocRuleId+L"\",\"direction\":\"up\"}").has_value(),
+        "move-rule up");
+    Expect(session.Snapshot().rules[0].id==docRuleId,"move-rule reorders priority");
+
+    // update-rule: add .png to docRuleId (higher priority) -> photo.png migrates to docTabId; then restore.
+    const std::wstring wDocTabId=OrganizerWide(docTabId);
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"update-rule\",\"id\":\""+wDocRuleId+L"\",\"name\":\"文档与目录\",\"collectionId\":\""+wDocTabId+L"\",\"enabled\":true,\"presets\":[\"documents\",\"folders\"],\"extensions\":[\".png\"]}").has_value(),
+        "update-rule adds custom extension");
+    Expect(organizer::Find(session.Snapshot(),docTabId)->items.size()==6&&
+        organizer::Find(session.Snapshot(),imgTabId)->items.empty(),
+        "update-rule immediately migrates matching items under priority");
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"update-rule\",\"id\":\""+wDocRuleId+L"\",\"name\":\"文档与目录\",\"collectionId\":\""+wDocTabId+L"\",\"enabled\":true,\"presets\":[\"documents\",\"folders\"],\"extensions\":[]}").has_value(),
+        "update-rule restores extensions");
+    Expect(organizer::Find(session.Snapshot(),docTabId)->items.size()==5&&
+        organizer::Find(session.Snapshot(),imgTabId)->items.size()==1,
+        "restoring rule moves item back");
+
+    // Toggle off -> items return to Files; toggle on -> items return to rule tab.
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"toggle-rule\",\"id\":\""+wDocRuleId+L"\",\"enabled\":false}").has_value(),
+        "toggle-rule off");
+    Expect(organizer::Find(session.Snapshot(),docTabId)->items.empty()&&
+        organizer::Find(session.Snapshot(),"d0c00000-0000-4000-8000-000000000002")->items.size()==5,
+        "disabling rule returns unpinned items to Files");
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"toggle-rule\",\"id\":\""+wDocRuleId+L"\",\"enabled\":true}").has_value(),
+        "toggle-rule on");
+    Expect(organizer::Find(session.Snapshot(),docTabId)->items.size()==5,
+        "re-enabling rule migrates items back");
+
+    // Create a new standalone collection with a manually picked item -> item moves & becomes pinned.
+    const auto pickedId=organizer::Find(session.Snapshot(),docTabId)->items[0].id;
+    const std::wstring wPickedId=OrganizerWide(pickedId);
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"create-collection\",\"title\":\"精选\",\"itemIds\":[\""+wPickedId+L"\"]}").has_value(),
+        "create-collection with selected items");
+    const auto pickedBoxId=session.Snapshot().collections.back().id;
+    Expect(session.Handle(pickedBoxId)!=nullptr&&
+        organizer::Find(session.Snapshot(),pickedBoxId)->items.size()==1&&
+        organizer::Find(session.Snapshot(),pickedBoxId)->items[0].pinned&&
+        organizer::Find(session.Snapshot(),docTabId)->items.size()==4,
+        "create-collection opens standalone window and pins moved item");
+
+    // Move an item into default (Desktop) and ensure it stays pinned across rule updates.
+    const auto secondPickedId=organizer::Find(session.Snapshot(),docTabId)->items[0].id;
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"move-items\",\"targetCollectionId\":\"default\",\"itemIds\":[\""+OrganizerWide(secondPickedId)+L"\"]}").has_value(),
+        "move-items pins item in target collection");
+    Expect(organizer::Find(session.Snapshot(),"default")->items.size()==1&&
+        organizer::Find(session.Snapshot(),"default")->items[0].pinned,
+        "moved item stays in default as pinned");
+
+    // Delete rule -> collection remains as manual tab.
+    Expect(session.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"delete-rule\",\"id\":\""+OrganizerWide(imgRuleId)+L"\"}").has_value(),
+        "delete-rule removes rule");
+    Expect(session.Snapshot().rules.size()==1&&organizer::Find(session.Snapshot(),imgTabId)!=nullptr,
+        "delete-rule leaves target tab intact");
+
+    const auto stateJson=nlohmann::json::parse(OrganizerUtf8(session.State()));
+    Expect(stateJson.contains("rules")&&stateJson["rules"].size()==1&&
+        stateJson.contains("items")&&stateJson["items"].size()==6,
+        "session State() exposes rules and items arrays");
+
+    session.Shutdown();Pump();
+    {
+        // Cross-window drag from a rule-managed standalone window into Desktop ("default").
+        using Microsoft::WRL::ComPtr;
+        Files dragFiles;
+        bool dragTriggered=false;
+        shell::OrganizerSession* active=nullptr;
+        shell::OrganizerSession dragSession(GetModuleHandleW(nullptr),"cross-rule-drag.json",{},[]{},&dragFiles,{},
+            [&](HWND,const std::vector<std::wstring>& paths){
+                dragTriggered=true;
+                Expect(paths.size()==1,"cross-rule drag exports one file");
+                HWND destination=active->Handle("default");
+                ComPtr<IDropTarget> target(reinterpret_cast<IDropTarget*>(GetPropW(destination,L"OleDropTargetInterface")));
+                Expect(target!=nullptr,"default organizer exposes OLE drop target");
+                PIDLIST_ABSOLUTE pidl=nullptr;ComPtr<IShellItemArray> array;ComPtr<IDataObject> data;
+                Expect(SUCCEEDED(SHParseDisplayName(paths.front().c_str(),nullptr,&pidl,0,nullptr))&&pidl,"parse exported path");
+                const auto created=SHCreateShellItemArrayFromIDLists(1,const_cast<PCIDLIST_ABSOLUTE_ARRAY>(&pidl),&array);CoTaskMemFree(pidl);
+                Expect(SUCCEEDED(created)&&SUCCEEDED(array->BindToHandler(nullptr,BHID_DataObject,IID_PPV_ARGS(&data))),"build shell data object");
+                POINT pt{40,120};Expect(ClientToScreen(destination,&pt)!=FALSE,"resolve default client center");
+                DWORD effect=DROPEFFECT_LINK;
+                Expect(SUCCEEDED(target->Drop(data.Get(),0,{pt.x,pt.y},&effect)),"OLE drop onto default succeeds");
+                return effect!=DROPEFFECT_NONE;
+            },true,{desktopDir.wstring()});
+        active=&dragSession;
+        Expect(dragSession.Restore()&&dragSession.HandlePage(ui::PageCommand::OrganizerEnable).has_value(),"cross-rule drag session starts");
+        const auto waitDeadline=GetTickCount64()+8000;
+        while(GetTickCount64()<waitDeadline){
+            Pump();
+            const auto* filesScan=organizer::Find(dragSession.Snapshot(),"d0c00000-0000-4000-8000-000000000002");
+            if(filesScan&&filesScan->items.size()==6)break;
+            Sleep(20);
+        }
+        Expect(dragSession.HandleCommand(LR"({"version":1,"scope":"organizer","action":"add-rule","name":"图片","presets":["images"],"extensions":[],"collectionId":""})").has_value(),
+            "add standalone image rule for drag test");
+        const auto imgRule=dragSession.Snapshot().rules[0].id;
+        const auto imgBox=dragSession.Snapshot().rules[0].collectionId;
+        const HWND srcHwnd=dragSession.Handle(imgBox);
+        const HWND dstHwnd=dragSession.Handle("default");
+        Expect(srcHwnd!=nullptr&&dstHwnd!=nullptr,"both standalone image box and default window are visible");
+
+        // Place windows side-by-side and separate so empty desktop sits between them.
+        const int srcDpi=static_cast<int>(GetDpiForWindow(srcHwnd)?GetDpiForWindow(srcHwnd):96);
+        SetWindowPos(dstHwnd,nullptr,40,40,MulDiv(300,srcDpi,96),MulDiv(420,srcDpi,96),SWP_NOZORDER|SWP_NOACTIVATE);
+        SetWindowPos(srcHwnd,nullptr,40+MulDiv(360,srcDpi,96),40,MulDiv(300,srcDpi,96),MulDiv(420,srcDpi,96),SWP_NOZORDER|SWP_NOACTIVATE);
+        Pump();
+
+        RECT srcClient{};GetClientRect(srcHwnd,&srcClient);
+        const float dpiScale=static_cast<float>(srcDpi)/96.f;
+        const auto layout=LayoutOrganizer(srcClient.right/dpiScale,srcClient.bottom/dpiScale,*organizer::Find(dragSession.Snapshot(),imgBox));
+        Expect(layout.cells.size()==1,"standalone image box holds photo.png");
+        const auto startPt=Point(srcHwnd,layout.cells.front().bounds);
+        SendMessageW(srcHwnd,WM_LBUTTONDOWN,MK_LBUTTON,startPt);
+        // Move over empty desktop gap first (shows RemoveGhost), then into default's window.
+        SendMessageW(srcHwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(-20,100));Pump();
+        Expect(!dragTriggered,"empty desktop gap shows remove ghost instead of exporting");
+        RECT dstRect{};GetWindowRect(dstHwnd,&dstRect);
+        POINT overDst{(dstRect.left+dstRect.right)/2,(dstRect.top+dstRect.bottom)/2};
+        ScreenToClient(srcHwnd,&overDst);
+        SendMessageW(srcHwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(overDst.x,overDst.y));Pump();
+        Expect(dragTriggered,"moving over default organizer window overrides remove ghost and triggers OLE export");
+
+        const auto* srcAfter=organizer::Find(dragSession.Snapshot(),imgBox);
+        const auto* dstAfter=organizer::Find(dragSession.Snapshot(),"default");
+        Expect(srcAfter&&srcAfter->items.empty()&&dstAfter&&dstAfter->items.size()==1&&
+            dstAfter->items[0].name=="photo.png"&&dstAfter->items[0].pinned&&
+            dstAfter->dismissed.empty(),"dropped item moved into default as pinned without dismissing desktop path");
+
+        // Re-evaluating the enabled rule must NOT yank pinned photo.png back to imgBox.
+        Expect(dragSession.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"toggle-rule\",\"id\":\""+OrganizerWide(imgRule)+L"\",\"enabled\":false}").has_value(),
+            "toggle image rule off");
+        Expect(dragSession.HandleCommand(L"{\"version\":1,\"scope\":\"organizer\",\"action\":\"toggle-rule\",\"id\":\""+OrganizerWide(imgRule)+L"\",\"enabled\":true}").has_value(),
+            "toggle image rule back on");
+        Expect(organizer::Find(dragSession.Snapshot(),"default")->items.size()==1&&
+            organizer::Find(dragSession.Snapshot(),imgBox)->items.empty(),
+            "pinned photo.png stays in default across rule sync");
+        dragSession.Shutdown();Pump();
+    }
+    std::error_code ec;std::filesystem::remove_all(ruleRoot,ec);
+    std::cout<<"organizer classification rules and manual selection passed\n";
+    return 0;
+}
 int main(int argc,char** argv){
     using ui::PageCommand;using namespace platform::windows;
     if(argc==2&&std::string(argv[1])=="--return-organizer-drop"){
@@ -1031,7 +1226,8 @@ int main(int argc,char** argv){
     if(argc==2&&std::string(argv[1])=="--grouped-close"){const auto result=GroupedClose();CoUninitialize();return result;}
     if(argc==2&&std::string(argv[1])=="--batch-drop"){const auto result=BatchDrop();CoUninitialize();return result;}
     if(argc==2&&std::string(argv[1])=="--large-collection"){const auto result=LargeCollection();CoUninitialize();return result;}
-    Expect(argc==1,"Usage: lume-organizer-session-test [--cross-organizer-drop|--material-unavailable|--material-feedback|--editor-material|--grouped-close|--batch-drop|--large-collection|--selection-dismiss|--delete-confirmation]");
+    if(argc==2&&std::string(argv[1])=="--classification-rules"){const auto result=ClassificationRules();CoUninitialize();return result;}
+    Expect(argc==1,"Usage: lume-organizer-session-test [--cross-organizer-drop|--material-unavailable|--material-feedback|--editor-material|--grouped-close|--batch-drop|--large-collection|--selection-dismiss|--delete-confirmation|--classification-rules]");
     Expect(OrganizerPathKey(u8"C:\\ÉCOLE.TXT")==OrganizerPathKey(u8"c:\\école.txt"),"Unicode path identity");
     Expect(OrganizerSearchKey(u8"ＡＢＣ　报告")=="abc "+std::string(u8"报告"),"NFKC search matching");
     {

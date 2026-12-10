@@ -195,7 +195,7 @@ bool Encode(const Preferences& value, std::string& output) {
                          {"systemTray", value.systemTray}, {"controlCenter", value.controlCenter}, {"showRunning", value.showRunning}, {"runningPreview", value.runningPreview},
                          {"animation",value.animation},{"animateRestore",value.animateRestore},{"animateLaunch",value.animateLaunch},
                          {"animateClose",value.animateClose},{"animationDuration",value.animationDuration},
-                         {"screen", value.screen}, {"summonEnabled", value.summonEnabled}, {"summonShortcutCode", value.summonShortcutCode},
+                         {"screen", value.screen}, {"summonEnabled", value.summonEnabled}, {"fixed", value.fixed}, {"summonShortcutCode", value.summonShortcutCode},
                          {"iconScale", value.iconScale},
                          {"launchpadScale",value.launchpadScale},{"launchpadIconScale",value.launchpadIconScale},
                          {"launchpadMaximized", value.launchpadMaximized}, {"removed", value.removed},
@@ -236,7 +236,7 @@ bool Decode(const std::string& input, Preferences& output, const TextKey& pathKe
         optional += json.contains("animationDuration") ? 1 : 0;
         optional += json.contains("edge") ? 1 : 0;
         optional += json.contains("summonMode") ? 1 : 0;
-        for (const auto* key : {"transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled", "summonShortcutCode", "iconScale", "position", "positionMode", "positionOffset", "bottomOffset", "iconSpacing","launchpadScale","launchpadIconScale",
+        for (const auto* key : {"transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled", "fixed", "summonShortcutCode", "iconScale", "position", "positionMode", "positionOffset", "bottomOffset", "iconSpacing","launchpadScale","launchpadIconScale",
                                 "screen", "lumeVisible", "lumePosition", "reflectionRatio", "reflectionTransparency"})
             optional += json.contains(key) ? 1 : 0;
         if (json.size() != 5u + optional || !json.contains("version") || json.at("version") != 1 ||
@@ -244,7 +244,7 @@ bool Decode(const std::string& input, Preferences& output, const TextKey& pathKe
         Preferences value;
         value.enabled = json.at("enabled").get<bool>();
         value.frosted = json.at("frosted").get<bool>();
-        for (const auto* key : {"transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled"})
+        for (const auto* key : {"transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled", "fixed"})
             if (json.contains(key) && !json.at(key).is_boolean()) return false;
         if (json.contains("transparent")) value.transparent = json.at("transparent").get<bool>();
         if (json.contains("reflection")) value.reflection = json.at("reflection").get<bool>();
@@ -276,6 +276,7 @@ bool Decode(const std::string& input, Preferences& output, const TextKey& pathKe
             value.screen = screen.get<int>();
         }
         if (json.contains("summonEnabled")) value.summonEnabled = json.at("summonEnabled").get<bool>();
+        if (json.contains("fixed")) value.fixed = json.at("fixed").get<bool>();
         if (const auto mode = json.find("summonMode"); mode != json.end()) {
             if (*mode == "edge") value.summonMode = SummonMode::Edge;
             else if (*mode != "shortcut") return false;
@@ -499,7 +500,15 @@ std::vector<Item> DockItems(const std::vector<std::string>& pinned, const std::v
     }
     if (systemTray) {
         if (!items.empty() && items.back().kind != Kind::Separator) items.push_back({Kind::Separator, {}, {}, false});
-        items.push_back({Kind::SystemTray, {}, "控制中心", false});
+        items.push_back({Kind::SystemTray, std::string(ControlWifi), "Wi-Fi", false});
+        items.push_back({Kind::SystemTray, std::string(ControlBluetooth), "\xe8\x93\x9d\xe7\x89\x99", false});
+        items.push_back({Kind::SystemTray, std::string(ControlHotspot), "\xe7\xa7\xbb\xe5\x8a\xa8\xe7\x83\xad\xe7\x82\xb9", false});
+        items.push_back({Kind::SystemTray, std::string(ControlAirplane), "\xe9\xa3\x9e\xe8\xa1\x8c\xe6\xa8\xa1\xe5\xbc\x8f", false});
+        items.push_back({Kind::SystemTray, std::string(ControlVolume), "\xe9\x9f\xb3\xe9\x87\x8f", false});
+        items.push_back({Kind::SystemTray, std::string(ControlBrightness), "\xe4\xba\xae\xe5\xba\xa6", false});
+        items.push_back({Kind::SystemTray, std::string(ControlTray), "\xe7\xb3\xbb\xe7\xbb\x9f\xe6\x89\x98\xe7\x9b\x98\xe5\x9b\xbe\xe6\xa0\x87", false});
+        items.push_back({Kind::SystemTray, std::string(ControlSettings), "\xe7\xb3\xbb\xe7\xbb\x9f\xe8\xae\xbe\xe7\xbd\xae", false});
+        items.push_back({Kind::SystemTray, std::string(ControlDesktop), "\xe6\x98\xbe\xe7\xa4\xba\xe6\xa1\x8c\xe9\x9d\xa2", false});
     }
     return items;
 }
@@ -584,12 +593,24 @@ std::vector<Item> DockItemsFor(const Preferences& prefs, const std::vector<std::
 }
 
 void KeepControlCenterLast(std::vector<Item>& items) {
-    const auto found = std::find_if(items.begin(), items.end(), [](const Item& item) { return item.kind == Kind::SystemTray; });
-    if (found == items.end() || found + 1 == items.end()) return;
-    const auto center = *found;
-    items.erase(found);
-    if (!items.empty() && items.back().kind != Kind::Separator) items.push_back({Kind::Separator, {}, {}, false});
-    items.push_back(center);
+    std::vector<Item> controls;
+    std::vector<Item> kept;
+    kept.reserve(items.size());
+    for (auto& item : items) {
+        if (item.kind == Kind::SystemTray) controls.push_back(std::move(item));
+        else kept.push_back(std::move(item));
+    }
+    if (controls.empty()) return;
+    std::vector<Item> cleaned;
+    cleaned.reserve(kept.size() + controls.size() + 1);
+    for (auto& item : kept) {
+        if (item.kind == Kind::Separator && (cleaned.empty() || cleaned.back().kind == Kind::Separator)) continue;
+        cleaned.push_back(std::move(item));
+    }
+    if (!cleaned.empty() && cleaned.back().kind != Kind::Separator)
+        cleaned.push_back({Kind::Separator, {}, {}, false});
+    for (auto& control : controls) cleaned.push_back(std::move(control));
+    items = std::move(cleaned);
 }
 
 Change Unpin(Preferences& value, std::string_view path, const TextKey& pathKey) {

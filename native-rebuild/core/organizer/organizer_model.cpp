@@ -1,6 +1,7 @@
 #include "core/organizer/organizer_model.h"
 #include <algorithm>
 #include <cstdint>
+#include <map>
 #include <set>
 #include <utility>
 #include <unordered_map>
@@ -32,6 +33,15 @@ bool Space(std::uint32_t value){
         value==0x2028||value==0x2029||value==0x202f||value==0x205f||value==0x3000||value==0xfeff;
 }
 bool Kind(ItemKind kind){return kind==ItemKind::File||kind==ItemKind::Folder||kind==ItemKind::Shortcut;}
+bool ValidPreset(CategoryPreset preset){
+    switch(preset){
+        case CategoryPreset::Applications:
+        case CategoryPreset::Folders:case CategoryPreset::Images:case CategoryPreset::Documents:
+        case CategoryPreset::Videos:case CategoryPreset::Audio:case CategoryPreset::Archives:
+        case CategoryPreset::Code:return true;
+        default:return false;
+    }
+}
 bool ValidAccent(Accent accent){
     switch(accent){
         case Accent::None:case Accent::Blue:case Accent::Green:
@@ -106,6 +116,74 @@ std::optional<std::string> NormalizeLocalPath(std::string_view input){
     for(std::size_t i=0;i<segments.size();++i){if(i)path+='\\';path+=segments[i];}
     return path;
 }
+std::optional<std::string> NormalizeExtension(std::string_view input){
+    while(!input.empty()&&input.front()==' ')input.remove_prefix(1);
+    while(!input.empty()&&input.back()==' ')input.remove_suffix(1);
+    if(input.empty())return {};
+    std::string ext;
+    if(input.front()!='.')ext.push_back('.');
+    for(const char raw:input){
+        char c=raw;
+        if(c>='A'&&c<='Z')c=static_cast<char>(c-'A'+'a');
+        if(ext.empty()&&c=='.'){ext.push_back('.');continue;}
+        if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='_'||c=='+'||c=='-'))return {};
+        ext.push_back(c);
+        if(ext.size()>MaxExtensionLength)return {};
+    }
+    if(ext.size()<2)return {};
+    return ext;
+}
+const std::vector<std::string_view>& PresetExtensions(CategoryPreset preset){
+    static const std::vector<std::string_view> applications{
+        ".exe",".com",".bat",".cmd",".msi",".appref-ms",".url"
+    };
+    static const std::vector<std::string_view> folders{};
+    static const std::vector<std::string_view> images{
+        ".png",".jpg",".jpeg",".gif",".webp",".bmp",".svg",".ico",".tif",".tiff",".heic",".avif",".raw",".psd"
+    };
+    static const std::vector<std::string_view> documents{
+        ".pdf",".doc",".docx",".xls",".xlsx",".ppt",".pptx",".txt",".md",".rtf",".csv",".wps",".et",".dps",".epub"
+    };
+    static const std::vector<std::string_view> videos{
+        ".mp4",".mkv",".avi",".mov",".wmv",".flv",".webm",".m4v",".ts"
+    };
+    static const std::vector<std::string_view> audio{
+        ".mp3",".wav",".flac",".aac",".ogg",".m4a",".wma",".opus"
+    };
+    static const std::vector<std::string_view> archives{
+        ".zip",".rar",".7z",".tar",".gz",".bz2",".xz",".iso"
+    };
+    static const std::vector<std::string_view> code{
+        ".c",".h",".cpp",".hpp",".cs",".java",".py",".js",".ts",".jsx",".tsx",".go",".rs",".json",".xml",".yaml",".yml",".html",".css",".sql",".sh",".ps1"
+    };
+    switch(preset){
+        case CategoryPreset::Applications:return applications;
+        case CategoryPreset::Folders:return folders;
+        case CategoryPreset::Images:return images;
+        case CategoryPreset::Documents:return documents;
+        case CategoryPreset::Videos:return videos;
+        case CategoryPreset::Audio:return audio;
+        case CategoryPreset::Archives:return archives;
+        case CategoryPreset::Code:return code;
+        default:return folders;
+    }
+}
+bool ValidRule(const ClassificationRule& rule,const State& state){
+    const auto name=SanitizeTitle(rule.name);
+    if(!ValidId(rule.id)||!name||*name!=rule.name||!Find(state,rule.collectionId))return false;
+    if(rule.presets.empty()&&rule.extensions.empty())return false;
+    if(rule.extensions.size()>MaxRuleExtensions)return false;
+    std::set<int> seenPresets;
+    for(const auto preset:rule.presets){
+        if(!ValidPreset(preset)||!seenPresets.insert(static_cast<int>(preset)).second)return false;
+    }
+    std::set<std::string> seenExtensions;
+    for(const auto& ext:rule.extensions){
+        const auto normalized=NormalizeExtension(ext);
+        if(!normalized||*normalized!=ext||!seenExtensions.insert(ext).second)return false;
+    }
+    return true;
+}
 std::optional<std::string> SanitizeTitle(std::string_view text){
     const auto characters=Utf8(text);if(!characters)return {};
     std::string title;std::size_t count=0,lastLength=0,lastCount=0;
@@ -154,6 +232,11 @@ bool Valid(const State& state,const TextKey& pathKey){
     for(const auto& value:state.newEntries.ignored){
         const auto path=NormalizeLocalPath(value);
         if(!path||*path!=value||!ignored.insert(pathKey(value)).second)return false;
+    }
+    if(state.rules.size()>MaxRules)return false;
+    std::set<std::string> ruleIds;
+    for(const auto& rule:state.rules){
+        if(!ruleIds.insert(rule.id).second||!ValidRule(rule,state))return false;
     }
     return true;
 }
@@ -320,25 +403,120 @@ Change DeleteTab(State& state,std::string_view tabId){
     else{auto* host=Find(state,tab->parent);if(host&&host->active==id)host->active.clear();}
     state.collections.erase(std::find_if(state.collections.begin(),state.collections.end(),
         [&](const auto& value){return value.id==id;}));
+    state.rules.erase(std::remove_if(state.rules.begin(),state.rules.end(),
+        [&](const auto& rule){return rule.collectionId==id;}),state.rules.end());
     for(const auto& path:dismissed)DismissDesktopPath(state,path);
     return Change::Changed;
 }
-Change MoveItems(State& state,std::string_view fromId,std::string_view toId,const std::vector<std::string>& itemIds,const TextKey& pathKey){
+Change MoveItems(State& state,std::string_view fromId,std::string_view toId,const std::vector<std::string>& itemIds,const TextKey& pathKey,bool pin){
     auto* from=Find(state,fromId);auto* to=Find(state,toId);
     if(!from||!to||!pathKey||itemIds.empty())return Change::Invalid;
-    if(from==to)return Change::Unchanged;
-    std::set<std::string> keys;for(const auto& item:to->items)keys.insert(pathKey(item.path));
+    if(from==to){
+        if(!pin)return Change::Unchanged;
+        std::set<std::string> wanted(itemIds.begin(),itemIds.end());
+        bool changed=false;std::size_t matched=0;
+        for(auto& item:to->items)if(wanted.count(item.id)){++matched;if(!item.pinned){item.pinned=true;changed=true;}}
+        if(matched!=wanted.size())return Change::Invalid;
+        return changed?Change::Changed:Change::Unchanged;
+    }
+    std::map<std::string,std::size_t> targetByKey;
+    for(std::size_t i=0;i<to->items.size();++i)targetByKey.emplace(pathKey(to->items[i].path),i);
     std::set<std::string> wanted(itemIds.begin(),itemIds.end());
     std::vector<Item> moving,staying;
     for(auto& item:from->items)(wanted.count(item.id)?moving:staying).push_back(item);
     if(moving.size()!=wanted.size())return Change::Invalid;
     std::set<std::string> ids;for(const auto& item:to->items)ids.insert(item.id);
     for(auto& item:moving){
-        if(!keys.insert(pathKey(item.path)).second)continue;
+        const auto k=pathKey(item.path);
+        const auto existing=targetByKey.find(k);
+        if(existing!=targetByKey.end()){
+            if(pin)to->items[existing->second].pinned=true;
+            continue;
+        }
         if(ids.count(item.id))return Change::Invalid;
+        if(pin)item.pinned=true;
+        targetByKey.emplace(k,to->items.size());
+        ids.insert(item.id);
         to->items.push_back(std::move(item));
     }
     from->items=std::move(staying);
+    return Change::Changed;
+}
+Change MoveItemsToCollection(State& state,std::string_view targetId,const std::vector<std::string>& itemIds,const TextKey& pathKey,bool pin){
+    auto* to=Find(state,targetId);
+    if(!to||!pathKey||itemIds.empty())return Change::Invalid;
+    std::set<std::string> wanted;
+    for(const auto& id:itemIds){
+        if(!ValidId(id)||!wanted.insert(id).second)return Change::Invalid;
+    }
+    std::set<std::string> found;
+    for(const auto& col:state.collections)
+        for(const auto& item:col.items)
+            if(wanted.count(item.id))found.insert(item.id);
+    if(found.size()!=wanted.size())return Change::Invalid;
+
+    std::map<std::string,std::size_t> targetByKey;
+    std::set<std::string> targetIds;
+    for(std::size_t i=0;i<to->items.size();++i){
+        targetByKey.emplace(pathKey(to->items[i].path),i);
+        targetIds.insert(to->items[i].id);
+    }
+    bool changed=false;
+    for(auto& item:to->items){
+        if(wanted.count(item.id)&&pin&&!item.pinned){item.pinned=true;changed=true;}
+    }
+    for(auto& col:state.collections){
+        if(col.id==targetId)continue;
+        std::vector<Item> staying;
+        for(auto& item:col.items){
+            if(!wanted.count(item.id)){staying.push_back(std::move(item));continue;}
+            const auto k=pathKey(item.path);
+            const auto existing=targetByKey.find(k);
+            if(existing!=targetByKey.end()){
+                if(pin&&!to->items[existing->second].pinned)to->items[existing->second].pinned=true;
+                changed=true;
+                continue;
+            }
+            if(targetIds.count(item.id))return Change::Invalid;
+            if(pin)item.pinned=true;
+            targetByKey.emplace(k,to->items.size());
+            targetIds.insert(item.id);
+            to->items.push_back(std::move(item));
+            changed=true;
+        }
+        col.items=std::move(staying);
+    }
+    return changed?Change::Changed:Change::Unchanged;
+}
+Change AddRule(State& state,ClassificationRule rule){
+    if(state.rules.size()>=MaxRules)return Change::Limit;
+    if(!ValidRule(rule,state))return Change::Invalid;
+    for(const auto& existing:state.rules)if(existing.id==rule.id)return Change::Invalid;
+    state.rules.push_back(std::move(rule));
+    return Change::Changed;
+}
+Change UpdateRule(State& state,const ClassificationRule& rule){
+    if(!ValidRule(rule,state))return Change::Invalid;
+    auto found=std::find_if(state.rules.begin(),state.rules.end(),[&](const auto& r){return r.id==rule.id;});
+    if(found==state.rules.end())return Change::Invalid;
+    if(found->name==rule.name&&found->collectionId==rule.collectionId&&found->enabled==rule.enabled&&
+        found->presets==rule.presets&&found->extensions==rule.extensions)return Change::Unchanged;
+    *found=rule;
+    return Change::Changed;
+}
+Change RemoveRule(State& state,std::string_view ruleId){
+    const auto found=std::find_if(state.rules.begin(),state.rules.end(),[&](const auto& r){return r.id==ruleId;});
+    if(found==state.rules.end())return Change::Unchanged;
+    state.rules.erase(found);
+    return Change::Changed;
+}
+Change MoveRule(State& state,std::string_view ruleId,int delta){
+    if(delta!=-1&&delta!=1)return Change::Invalid;
+    const auto found=std::find_if(state.rules.begin(),state.rules.end(),[&](const auto& r){return r.id==ruleId;});
+    if(found==state.rules.end())return Change::Invalid;
+    const auto index=static_cast<std::size_t>(found-state.rules.begin());
+    if((delta<0&&index==0)||(delta>0&&index+1>=state.rules.size()))return Change::Unchanged;
+    std::swap(state.rules[index],state.rules[static_cast<std::size_t>(static_cast<int>(index)+delta)]);
     return Change::Changed;
 }
 Collection* Find(State& state,std::string_view id){
@@ -358,7 +536,7 @@ Change AddItems(Collection& collection,const std::vector<Item>& batch,const Text
         const auto key=pathKey(*path);if(key.empty())return Change::Invalid;
         if(paths.count(key))continue;
         if(!ValidId(item.id)||!ids.insert(item.id).second||!Kind(item.kind))return Change::Invalid;
-        paths.insert(key);items.push_back({item.id,*path,DisplayName(*path,item.kind),item.kind,item.desktop});
+        paths.insert(key);items.push_back({item.id,*path,DisplayName(*path,item.kind),item.kind,item.desktop,item.pinned});
     }
     if(items.size()==collection.items.size())return Change::Unchanged;
     collection.items=std::move(items);return Change::Changed;
@@ -428,7 +606,10 @@ Change RemoveCollection(State& state,std::string_view id){
     const auto found=std::find_if(state.collections.begin(),state.collections.end(),[&](const auto& value){return value.id==id;});
     if(found==state.collections.end())return Change::Invalid;
     if(state.collections.size()==1)return Change::Invalid;
-    state.collections.erase(found);return Change::Changed;
+    state.collections.erase(found);
+    state.rules.erase(std::remove_if(state.rules.begin(),state.rules.end(),
+        [&](const auto& rule){return rule.collectionId==id;}),state.rules.end());
+    return Change::Changed;
 }
 Change Reset(Collection& collection){
     const auto title=collection.desktopRole==DesktopRole::Applications?u8"桌面":collection.desktopRole==DesktopRole::Files?u8"文件":

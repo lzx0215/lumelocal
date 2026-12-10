@@ -437,6 +437,8 @@ PageCommand ParsePageCommand(std::wstring_view message) noexcept {
         {L"v1|dock|systemTray|false", PageCommand::DockSystemTrayOff},
         {L"v1|dock|summonEnabled|true", PageCommand::DockSummonEnable},
         {L"v1|dock|summonEnabled|false", PageCommand::DockSummonDisable},
+        {L"v1|dock|fixed|true", PageCommand::DockFixedOn},
+        {L"v1|dock|fixed|false", PageCommand::DockFixedOff},
         {L"v1|dock|summonMode|shortcut", PageCommand::DockSummonShortcutMode},
         {L"v1|dock|summonMode|edge", PageCommand::DockSummonEdgeMode},
         {L"v1|dock|summonCapture|true", PageCommand::DockSummonCaptureBegin},

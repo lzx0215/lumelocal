@@ -380,6 +380,8 @@ add_test(NAME lume-organizer-delete-confirmation-test COMMAND lume-organizer-ses
 set_tests_properties(lume-organizer-delete-confirmation-test PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_test(NAME lume-organizer-large-collection-test COMMAND lume-organizer-session-test --large-collection)
 set_tests_properties(lume-organizer-large-collection-test PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
+add_test(NAME lume-organizer-classification-rules-test COMMAND lume-organizer-session-test --classification-rules)
+set_tests_properties(lume-organizer-classification-rules-test PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
 add_executable(lume-organizer-collapse-test organizer_collapse_test.cpp)
 target_compile_definitions(lume-organizer-collapse-test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00 WINVER=0x0A00)
 target_link_libraries(lume-organizer-collapse-test PRIVATE lume-organizer-session)

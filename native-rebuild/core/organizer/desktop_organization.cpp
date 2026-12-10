@@ -10,6 +10,45 @@ Collection* Role(State& state,DesktopRole role){
     for(auto& collection:state.collections)if(collection.desktopRole==role)return &collection;
     return nullptr;
 }
+std::string FallbackExtension(const DesktopEntry& entry){
+    if(!entry.targetExtension.empty())return entry.targetExtension;
+    if(entry.targetFolder||entry.item.kind!=ItemKind::File)return {};
+    const auto slash=entry.item.path.find_last_of("/\\");
+    const auto base=slash==std::string::npos?std::string_view(entry.item.path):std::string_view(entry.item.path).substr(slash+1);
+    const auto dot=base.rfind('.');
+    if(dot==std::string_view::npos||dot==0)return {};
+    const auto normalized=NormalizeExtension(base.substr(dot));
+    return normalized?*normalized:std::string{};
+}
+bool RuleMatches(const ClassificationRule& rule,bool isApplication,bool isFolder,std::string_view extension){
+    for(const auto preset:rule.presets){
+        if(preset==CategoryPreset::Applications){
+            if(isApplication)return true;
+            if(!isFolder&&!extension.empty()){
+                const auto& exts=PresetExtensions(preset);
+                if(std::find(exts.begin(),exts.end(),extension)!=exts.end())return true;
+            }
+        }else if(preset==CategoryPreset::Folders){
+            if(isFolder)return true;
+        }else if(!isFolder&&!extension.empty()){
+            const auto& exts=PresetExtensions(preset);
+            if(std::find(exts.begin(),exts.end(),extension)!=exts.end())return true;
+        }
+    }
+    if(!isFolder&&!extension.empty()){
+        for(const auto& ext:rule.extensions)if(ext==extension)return true;
+    }
+    return false;
+}
+}
+std::string MatchClassificationRule(const State& state,const DesktopEntry& entry){
+    const bool isFolder=entry.targetFolder||entry.item.kind==ItemKind::Folder;
+    const auto extension=FallbackExtension(entry);
+    for(const auto& rule:state.rules){
+        if(!rule.enabled||!Find(state,rule.collectionId))continue;
+        if(RuleMatches(rule,entry.application,isFolder,extension))return rule.collectionId;
+    }
+    return {};
 }
 State DesktopDefaults(){
     auto state=Defaults();auto& desktop=state.collections.front();
@@ -64,8 +103,10 @@ DesktopSync SyncDesktop(State& state,const DesktopSnapshot& source,const TextKey
     auto next=state;result.changed=EnsureDesktopCollections(next);
     auto* applications=Role(next,DesktopRole::Applications);auto* files=Role(next,DesktopRole::Files);
     auto& fresh=next.newEntries;
-    if(!applications&&!files&&!fresh.enabled){
-        // Both desktop tabs were deleted by the user: nothing is collected.
+    std::set<std::string> ruleTargets;
+    for(const auto& rule:next.rules)if(Find(next,rule.collectionId))ruleTargets.insert(rule.collectionId);
+    if(!applications&&!files&&ruleTargets.empty()&&!fresh.enabled){
+        // Both desktop tabs were deleted by the user and no custom rules exist: nothing is collected.
         if(result.changed&&Valid(next,key))state=std::move(next);else result.changed=false;
         return result;
     }
@@ -123,42 +164,76 @@ DesktopSync SyncDesktop(State& state,const DesktopSnapshot& source,const TextKey
             if(inbox->items.size()!=before)result.changed=true;
         }
     }
-    // Entries already shown in a custom collection stay there only.
+    // Entries already shown in a manual collection stay there only.
+    // Pinned desktop items that no longer exist on the desktop are pruned.
+    const auto isAutoManaged=[&](const Collection& col){
+        return col.desktopRole!=DesktopRole::None||ruleTargets.count(col.id)!=0;
+    };
     std::set<std::string> custom;
-    for(const auto& collection:next.collections)if(collection.desktopRole==DesktopRole::None)
+    for(auto& collection:next.collections){
+        if(isAutoManaged(collection))continue;
+        if(&collection!=inbox){
+            const auto before=collection.items.size();
+            collection.items.erase(std::remove_if(collection.items.begin(),collection.items.end(),[&](const Item& item){
+                return item.desktop&&item.pinned&&!live.count(key(item.path));}),collection.items.end());
+            if(collection.items.size()!=before)result.changed=true;
+        }
         for(const auto& item:collection.items)custom.insert(key(item.path));
-    std::vector<DesktopEntry> moving;
+    }
+    struct MovingEntry { DesktopEntry entry; std::string targetId; };
+    std::vector<MovingEntry> moving;
     std::set<std::string> movingKeys;
     std::set<std::string> retained;
-    for(auto* collection:roles){
-        const auto role=collection->desktopRole;
+    for(auto& collection:next.collections){
+        if(!isAutoManaged(collection))continue;
         std::vector<Item> keep;
-        for(auto item:collection->items){
+        for(auto item:collection.items){
             const auto identity=key(item.path);const auto found=live.find(identity);
             if(found==live.end()){
                 if(item.desktop){result.changed=true;continue;}
                 keep.push_back(std::move(item));continue;
             }
             const auto& entry=*found->second;
-            const auto expected=entry.application?DesktopRole::Applications:DesktopRole::Files;
             if(!item.desktop){item.desktop=true;result.changed=true;}
             const auto name=DisplayName(entry.item.path,entry.item.kind);
             if(item.kind!=entry.item.kind||item.name!=name){item.kind=entry.item.kind;item.name=name;result.changed=true;}
-            // The proper tab was deleted by the user: leave the entry where it is.
-            if(role!=expected&&(expected==DesktopRole::Applications?applications:files)){
-                movingKeys.insert(identity);moving.push_back({std::move(item),entry.application});result.changed=true;}
-            else{retained.insert(identity);keep.push_back(std::move(item));}
+            if(item.pinned){
+                retained.insert(identity);keep.push_back(std::move(item));continue;
+            }
+            std::string expectedTarget=MatchClassificationRule(next,entry);
+            if(expectedTarget.empty()){
+                expectedTarget=entry.application
+                    ?(applications?applications->id:std::string{})
+                    :(files?files->id:std::string{});
+            }
+            if(!expectedTarget.empty()&&expectedTarget!=collection.id){
+                movingKeys.insert(identity);
+                auto moved=entry;
+                moved.item=std::move(item);
+                moving.push_back({std::move(moved),std::move(expectedTarget)});
+                result.changed=true;
+            }else{
+                retained.insert(identity);keep.push_back(std::move(item));
+            }
         }
-        collection->items=std::move(keep);
+        collection.items=std::move(keep);
     }
     std::vector<DesktopEntry> arrived;
     for(const auto& [identity,entry]:live)if(!retained.count(identity)&&!custom.count(identity)&&movingKeys.insert(identity).second){
-        if(collecting)arrived.push_back(*entry);
-        else if(fresh.enabled&&!(entry->application?applications:files)){
+        const auto ruleTarget=MatchClassificationRule(next,*entry);
+        if(!ruleTarget.empty()){
+            moving.push_back({*entry,ruleTarget});
+        }else if(collecting){
+            arrived.push_back(*entry);
+        }else if(fresh.enabled&&!(entry->application?applications:files)){
             // Starting point, and its desktop tab was deleted: it stays out.
             fresh.ignored.push_back(entry->item.path);result.changed=true;
+        }else{
+            const auto fallbackTarget=entry->application
+                ?(applications?applications->id:std::string{})
+                :(files?files->id:std::string{});
+            if(!fallbackTarget.empty())moving.push_back({*entry,fallbackTarget});
         }
-        else moving.push_back(*entry);
     }
     if(fresh.enabled&&!fresh.seeded){fresh.seeded=true;result.changed=true;}
     if(!arrived.empty()){
@@ -168,8 +243,6 @@ DesktopSync SyncDesktop(State& state,const DesktopSnapshot& source,const TextKey
                 Collection collection;collection.id=newCollectionId;collection.title=NewEntriesTitle;
                 collection.bounds=Bounds{0,0,NewCollectionDefaultWidth,NewCollectionDefaultHeight};
                 next.collections.push_back(std::move(collection));
-                // The vector may have moved.
-                applications=Role(next,DesktopRole::Applications);files=Role(next,DesktopRole::Files);
                 inbox=&next.collections.back();next.newEntries.collection=newCollectionId;
             }
         }
@@ -183,12 +256,12 @@ DesktopSync SyncDesktop(State& state,const DesktopSnapshot& source,const TextKey
             inbox->items.push_back(std::move(entry.item));result.changed=true;
         }
     }
-    for(auto& entry:moving){
-        auto* target=entry.application?applications:files;const auto identity=key(entry.item.path);
-        if(!target)continue;  // That desktop tab was deleted by the user.
+    for(auto& item:moving){
+        auto* target=Find(next,item.targetId);const auto identity=key(item.entry.item.path);
+        if(!target)continue;  // Target tab was deleted or unavailable.
         if(!retained.insert(identity).second)continue;
-        entry.item.desktop=true;entry.item.name=DisplayName(entry.item.path,entry.item.kind);
-        target->items.push_back(std::move(entry.item));result.changed=true;
+        item.entry.item.desktop=true;item.entry.item.name=DisplayName(item.entry.item.path,item.entry.item.kind);
+        target->items.push_back(std::move(item.entry.item));result.changed=true;
     }
     if(result.changed&&Valid(next,key))state=std::move(next);
     else if(result.changed)result.changed=false;

@@ -15,28 +15,30 @@ public:
 		int scalePercent, bool locked, int timeStyle = 0, int material = -1);
     // Radial popup has no draggable position; command 13 opens shortcut settings.
 	static UINT ShowRadial(HWND owner, POINT position, bool frosted, bool none = false);
-    static constexpr UINT OrganizerRemoveIcon=13, OrganizerDeleteIcon=14, OrganizerMaterialNone=93;
+	struct Action { std::wstring label; UINT command=0; bool enabled=true; };
+    static constexpr UINT OrganizerRemoveIcon=13, OrganizerDeleteIcon=14, OrganizerMoveNew=15, OrganizerDetachTab=16, OrganizerMoveFirst=200, OrganizerMaterialNone=93;
     static UINT ShowOrganizer(HWND, POINT, bool collapsed, bool list, bool frosted, bool locked,
-                              bool canDelete = false, bool canRemove = false, bool none = false);
+                              bool canDelete = false, bool canRemove = false, bool none = false,
+                              const std::vector<Action>& moveTargets = {}, bool canDetach = false);
     // 50 edit, 51 delete, 52 new task, 53 new checklist; other widget commands unchanged.
     static UINT ShowTodayTodo(HWND, POINT, bool item, bool writable, bool canCreate, bool frosted, bool locked, bool solid = false, bool none = false);
     static UINT ShowNotes(HWND owner, POINT position, bool frosted, bool locked);
     enum DockSystemCommand : UINT { AddStartMenu = 60, AddThisPC, AddRecycleBin, AddControlPanel, AddNetwork, AddUserFolder };
     // Material submenu adds "无材质" (command 7) for a Dock without glass.
-    static UINT ShowDock(HWND owner, POINT position, bool frosted, bool none = false, bool startPinned = true);
+    static UINT ShowDock(HWND owner, POINT position, bool frosted, bool none = false, bool startPinned = true,
+                         bool fixed = false);
     // Dynamic island: 8/9 material, 7 none, 11 settings, 12 countdown edit, 1 close.
     static UINT ShowIsland(HWND owner, POINT position, bool frosted, bool none, bool editCountdown);
     // Dock or launchpad item: 20 pin, 21 unpin, 22 open location, 23 remove from launchpad.
     static UINT ShowDockItem(HWND owner, POINT position, bool pinned, bool removable,
                              bool inCollection = false, bool dockActions = false, bool frosted = false, bool none = false,
-                             bool runningItem = false, bool startPinned = true);
+                             bool runningItem = false, bool startPinned = true, bool fixed = false);
     // Launchpad add button: a single "add files" entry plus "new collection",
     // followed by a small file/folder choice for the add entry.
     static UINT ShowLaunchpadAdd(HWND owner, POINT position);
     static UINT ShowLaunchpadAddKind(HWND owner, POINT position);
     // Launchpad collection tile: 40 rename, 41 delete (contents return to the grid).
     static UINT ShowLaunchpadCollection(HWND owner, POINT position, bool dockActions = false, bool pinned = false);
-	struct Action { std::wstring label; UINT command=0; bool enabled=true; };
 	// Application menus are explicitly invoked tools (for example the tray),
 	// independent of desktop-widget visibility and fullscreen suppression.
 	enum class Scope { Desktop, Application };

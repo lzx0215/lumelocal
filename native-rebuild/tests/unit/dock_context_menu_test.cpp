@@ -246,6 +246,15 @@ void RunningAreaScenario() {
               session.Running(), "edge changes are applied and saved by the native session");
     }
     Check(initial.value("launchpadEnabled", false), "older files enable the launchpad by default");
+    Check(!initial.value("fixed", true), "fixed mode defaults to false in native snapshot");
+    const auto fixedOn = session.HandlePage(PageCommand::DockFixedOn);
+    Check(fixedOn && nlohmann::json::parse(*fixedOn).value("saved", false) &&
+          nlohmann::json::parse(*fixedOn).value("fixed", false) && session.Snapshot().fixed,
+          "DockFixedOn applies and persists fixed mode");
+    const auto fixedOff = session.HandlePage(PageCommand::DockFixedOff);
+    Check(fixedOff && nlohmann::json::parse(*fixedOff).value("saved", false) &&
+          !nlohmann::json::parse(*fixedOff).value("fixed", true) && !session.Snapshot().fixed,
+          "DockFixedOff applies and persists unfixed mode");
     session.HandlePage(ui::ParsePageCommand(L"v1|dock|launchpadScale|83"));
     session.HandlePage(ui::ParsePageCommand(L"v1|dock|launchpadIconScale|77"));
     const auto padOff = session.HandlePage(ui::ParsePageCommand(L"v1|dock|launchpadEnabled|false"));

@@ -4,7 +4,66 @@ import {escapeHTML,toggle} from './dom.js';
 import {t} from './localization.js';
 import {organizerDisplayedEnabled} from './state.js';
 import {settingsRange,syncSettingsRange} from './settings-range.js';
+import {ORGANIZER_PRESETS,parseExtensionList} from './organizer-protocol.js';
+
 const materials=()=>[['liquid-glass',t('液态玻璃','Liquid glass')],['frosted-glass',t('磨砂玻璃','Frosted glass')],['none',t('无材质','No material')]];
+const presetLabels=()=>({
+  applications:t('应用程序','Applications'),
+  folders:t('文件夹','Folders'),
+  images:t('图片','Images'),
+  documents:t('文档','Documents'),
+  videos:t('视频','Videos'),
+  audio:t('音频','Audio'),
+  archives:t('压缩包','Archives'),
+  code:t('代码','Code'),
+});
+const kindLabel=kind=>({
+  folder:t('文件夹','Folder'),
+  shortcut:t('快捷方式','Shortcut'),
+  file:t('文件','File'),
+}[kind]||t('文件','File'));
+
+function renderRulesList(state) {
+  const rules=state.organizer.rules??[];
+  const collections=state.organizer.collections??[];
+  const disabled=['loading','saving','unavailable'].includes(state.organizerStatus);
+  if(!rules.length) {
+    return `<div class="organizer-empty-note">${escapeHTML(t('尚未添加自动分类规则，可点击上方常用分类快速创建。','No automatic classification rules yet. Use a preset above to create one.'))}</div>`;
+  }
+  const byId=new Map(collections.map(c=>[c.id,c.title]));
+  const labels=presetLabels();
+  return rules.map((rule,index)=>{
+    const targetTitle=byId.get(rule.collectionId)||rule.collectionId;
+    const parts=[
+      ...rule.presets.map(p=>labels[p]||p),
+      ...rule.extensions,
+    ];
+    return `<div class="organizer-rule-card${rule.enabled?'':' is-paused'}" data-organizer-rule-id="${escapeHTML(rule.id)}">
+      <div class="organizer-rule-info">
+        <div class="organizer-rule-title-line">
+          <span class="organizer-rule-name">${escapeHTML(rule.name)}</span>
+          <span class="organizer-badge">${escapeHTML(t(`标签：${targetTitle}`,`Tab: ${targetTitle}`))}</span>
+          ${rule.enabled?'':`<span class="organizer-badge organizer-badge--muted">${escapeHTML(t('已停用','Paused'))}</span>`}
+        </div>
+        <div class="organizer-rule-meta">${escapeHTML(parts.join(' · '))}</div>
+      </div>
+      <div class="organizer-rule-actions">
+        <button type="button" class="organizer-btn organizer-btn--sm" data-organizer-rule-move="up" data-rule-id="${escapeHTML(rule.id)}" ${disabled||index===0?'disabled':''} aria-label="${escapeHTML(t('上移优先级','Move up'))}">${escapeHTML(t('上移','Up'))}</button>
+        <button type="button" class="organizer-btn organizer-btn--sm" data-organizer-rule-move="down" data-rule-id="${escapeHTML(rule.id)}" ${disabled||index===rules.length-1?'disabled':''} aria-label="${escapeHTML(t('下移优先级','Move down'))}">${escapeHTML(t('下移','Down'))}</button>
+        <button type="button" class="organizer-btn organizer-btn--sm" data-organizer-rule-toggle="${escapeHTML(rule.id)}" data-rule-enabled="${String(rule.enabled)}" ${disabled?'disabled':''}>${escapeHTML(rule.enabled?t('停用','Pause'):t('启用','Enable'))}</button>
+        <button type="button" class="organizer-btn organizer-btn--sm" data-organizer-rule-edit="${escapeHTML(rule.id)}" ${disabled?'disabled':''}>${escapeHTML(t('编辑','Edit'))}</button>
+        <button type="button" class="organizer-btn organizer-btn--sm organizer-btn--danger" data-organizer-rule-delete="${escapeHTML(rule.id)}" ${disabled?'disabled':''}>${escapeHTML(t('删除','Delete'))}</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+function renderPresetBar(disabled) {
+  const labels=presetLabels();
+  return [...ORGANIZER_PRESETS.map(key=>
+    `<button type="button" class="organizer-preset-chip" data-organizer-preset-add="${key}" ${disabled?'disabled':''}>+ ${escapeHTML(labels[key])}</button>`
+  ),`<button type="button" class="organizer-preset-chip" data-organizer-preset-add="custom" ${disabled?'disabled':''}>+ ${escapeHTML(t('自定义','Custom'))}</button>`].join('');
+}
 export function organizerStatus(state){
   if(state.organizerStatus==='saving')return typeof state.organizerPending==='boolean'
     ? state.organizerPending?t('正在开启...','Starting...'):t('正在关闭...','Stopping...')
@@ -41,6 +100,16 @@ export function organizerPage(state,tab='settings'){
       <input type="text" class="organizer-title-input" data-organizer-title-input
         aria-label="${escapeHTML(t('收纳名称','Collection name'))}" maxlength="160" hidden>
     </div>`,t('名称','Name'))+
+    settingsGroup(
+    `<div class="organizer-manual-section" data-organizer-picker-root>
+      <div class="organizer-manual-actions">
+        <button type="button" class="organizer-btn organizer-btn--primary" data-organizer-open-picker="create" ${disabled||['loading','unavailable'].includes(state.organizerStatus)?'disabled':''}>${escapeHTML(t('新建独立收纳并选入图标','Create standalone & pick icons'))}</button>
+        <button type="button" class="organizer-btn" data-organizer-open-picker="move" ${disabled||['loading','unavailable'].includes(state.organizerStatus)?'disabled':''}>${escapeHTML(t(`选择图标加入「${p.title}」`,`Pick icons for "${p.title}"`))}</button>
+        <button type="button" class="organizer-btn" data-organizer-detach-tab ${p.canDetach?'':'hidden'} ${disabled||['loading','unavailable'].includes(state.organizerStatus)?'disabled':''}>${escapeHTML(t('拆分为独立窗口','Detach to standalone window'))}</button>
+      </div>
+      <div class="organizer-picker-panel" data-organizer-picker-panel hidden></div>
+      <p class="organizer-section-note">${escapeHTML(t('无需配置规则，可直接新建独立桌面收纳窗口并勾选常用图标；移入后归属将保持固定。','Create a standalone organizer window and pick icons directly without setting rules; moved icons stay pinned.'))}</p>
+    </div>`,t('独立收纳与图标','Standalone boxes & icons'))+
     settingsGroup(`<div class="setting-row"><label for="organizer-material">${t('材质设置','Material')}</label>${settingsSelect('organizer-material',t('材质设置','Material'),p.material,materials(),disabled)}</div>`,t('材质','Material'))+
     glassSettingsSection('organizer')+
     settingsGroup(
@@ -49,12 +118,21 @@ export function organizerPage(state,tab='settings'){
     `<div class="setting-row"><label>${t('图标名称','Icon names')}</label>${toggle(p.showNames??true,t('图标名称','Icon names'),'organizer-show-names',disabled)}</div>`,t('图标','Icons'))+
     settingsGroup(
     `<div class="setting-row"><label>${t('自动收纳新图标','Collect new icons')}</label>${toggle(p.collectNew??true,t('自动收纳新图标','Collect new icons'),'organizer-collect-new',disabled)}</div>`,t('自动收纳','Automatic collection'))+
+    settingsGroup(
+    `<div class="organizer-rules-section" data-organizer-rules-root>
+      <div class="organizer-preset-bar" data-organizer-preset-bar>${renderPresetBar(disabled||['loading','unavailable'].includes(state.organizerStatus))}</div>
+      <div class="organizer-rules-list" data-organizer-rules-list>${renderRulesList(state)}</div>
+      <div class="organizer-rule-editor" data-organizer-rule-editor hidden></div>
+      <p class="organizer-section-note">${escapeHTML(t('按列表从上到下优先匹配；未命中任何规则的桌面图标将默认归入「桌面」和「文件」。','Rules are matched top-to-bottom. Unmatched desktop entries fall back to Desktop and Files.'))}</p>
+    </div>`,t('自动分类规则','Automatic classification'))+
     settingsReset('organizer-reset',disabled,{currentStyle:true}):
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3>
       <p>${t('默认有「桌面」和「文件」两个标签，图标大小为 70%。个人桌面和公共桌面上的应用及其快捷方式会自动同步到「桌面」，其他项目会同步到「文件」。','The organizer starts with Desktop and Files tabs and 70% icon size. Apps and app shortcuts from your personal and public desktops sync to Desktop. Other items sync to Files.')}</p>
       <p>${t('可将文件或文件夹拖入收纳，拖动图标排序，双击打开。右键选择「显示方式」，可切换折叠或展开，也可选择列表或图标布局。两项选择分别保存。','Drag files or folders into the organizer, drag icons to reorder them, and double-click to open. In the right-click menu, Display lets you collapse or expand the organizer and choose a list or icon layout. Each choice is saved separately.')}</p>
       <p>${t('右键图标打开「删除设置」。「移出收纳」只移除收纳条目，保留原文件。「删除图标」会在确认后将所选桌面项目移入回收站。','Right-click an icon and open Deletion settings. Remove from organizer keeps the original files. Delete icon asks for confirmation before moving the selected desktop items to the Recycle Bin.')}</p>
       <p>${t('整理好之后桌面上新出现的文件、文件夹和快捷方式，会放进一个名为「新增」的收纳。把图标移到别的收纳或移除后，不会再次出现。','Files, folders and shortcuts that appear on the desktop after it was organized go into a collection named 新增. An icon you move to another collection or remove does not come back.')}</p>
+      <p>${t('可在设置页添加「自动分类规则」（按应用程序、文件夹、图片、文档、音视频、压缩包、代码或自定义后缀自动归类），规则变更会即时整理默认标签中的图标；快捷方式会按指向目标判定分类。','Add automatic classification rules in Settings (by application, folder, image, document, media, archive, code, or custom extensions). Shortcuts are classified by their target without probing offline paths.')}</p>
+      <p>${t('可通过设置页顶部的「独立收纳与图标」或右键菜单「新建收纳 / 拆分为独立窗口 / 移动到收纳盒」直接创建独立桌面窗口并挑选图标，移入后归属将保持固定。','Use Standalone boxes & icons at the top of Settings or right-click to create standalone windows, detach tabs, or move selected items with pinned placement.')}</p>
     </div>`;
   return settingsFrame({title:t('图标收纳','Icon organizer'),description,tab,body,status:organizerStatus(state),error:state.organizerStatus==='error',scope:'organizer'});
 }
@@ -160,4 +238,359 @@ export function syncOrganizerControls(root,state){
   const reset=root.querySelector('[data-action="organizer-reset"]');if(reset)reset.disabled=disabled;
   const status=root.querySelector('[data-settings-scope="organizer"] .status');
   if(status){status.textContent=organizerStatus(state);status.hidden=!status.textContent;status.setAttribute('role',state.organizerStatus==='error'?'alert':'status');status.classList.toggle('error',state.organizerStatus==='error');}
+  const unavailable=['loading','saving','unavailable'].includes(state.organizerStatus);
+  root.querySelectorAll('[data-organizer-preset-add],[data-organizer-open-picker],[data-organizer-detach-tab]').forEach(button=>{button.disabled=unavailable;});
+  const detachBtn=root.querySelector('[data-organizer-detach-tab]');
+  if(detachBtn)detachBtn.hidden=!state.organizer.canDetach;
+  const moveBtn=root.querySelector('[data-organizer-open-picker="move"]');
+  if(moveBtn)moveBtn.textContent=t(`选择图标加入「${state.organizer.title}」`,`Pick icons for "${state.organizer.title}"`);
+  const rulesList=root.querySelector('[data-organizer-rules-list]');
+  if(rulesList)rulesList.innerHTML=renderRulesList(state);
+}
+
+export function mountOrganizerManager(root,{getState,send}) {
+  let ruleDraft=null; // { mode: 'add'|'edit', id?, name, collectionId, presets:Set<string>, extensionsText, error:'' }
+  let pickerDraft=null; // { mode: 'move'|'create', title, query, sourceId, selected:Set<string>, error:'' }
+  let awaitingRuleSave=false;
+  let awaitingPickerSave=false;
+
+  const isBusy=state=>['loading','saving','unavailable'].includes(state.organizerStatus);
+
+  const renderRuleEditor=()=>{
+    const host=root.querySelector('[data-organizer-rule-editor]');
+    if(!host)return;
+    if(!ruleDraft){host.hidden=true;host.innerHTML='';return;}
+    const state=getState(),busy=isBusy(state),collections=state.organizer.collections??[];
+    const labels=presetLabels();
+    const targetOptions=ruleDraft.mode==='add'
+      ?[`<option value="__standalone__"${ruleDraft.collectionId==='__standalone__'?' selected':''}>${escapeHTML(t('新建独立收纳窗口（同名）','New standalone organizer window (same name)'))}</option>`,
+        `<option value="__tab__"${ruleDraft.collectionId==='__tab__'?' selected':''}>${escapeHTML(t('合并为主收纳盒标签页（同名）','New tab in primary organizer (same name)'))}</option>`,
+        ...collections.map(c=>`<option value="${escapeHTML(c.id)}"${ruleDraft.collectionId===c.id?' selected':''}>${escapeHTML(c.title)}</option>`)]
+      :collections.map(c=>`<option value="${escapeHTML(c.id)}"${ruleDraft.collectionId===c.id?' selected':''}>${escapeHTML(c.title)}</option>`);
+    host.hidden=false;
+    host.innerHTML=`
+      <div class="organizer-field">
+        <label for="organizer-rule-name-input">${escapeHTML(t('规则与标签名称','Rule & tab name'))}</label>
+        <input id="organizer-rule-name-input" class="organizer-input" type="text" maxlength="80" data-organizer-rule-name value="${escapeHTML(ruleDraft.name)}" ${busy?'disabled':''}>
+      </div>
+      <div class="organizer-field">
+        <label for="organizer-rule-target-select">${escapeHTML(t('归入目标标签/收纳盒','Target tab / collection'))}</label>
+        <select id="organizer-rule-target-select" class="organizer-native-select" data-organizer-rule-target ${busy?'disabled':''}>${targetOptions.join('')}</select>
+      </div>
+      <div class="organizer-field">
+        <span class="organizer-field-label">${escapeHTML(t('匹配预设类别','Preset categories'))}</span>
+        <div class="organizer-rule-presets">
+          ${ORGANIZER_PRESETS.map(key=>{
+            const checked=ruleDraft.presets.has(key);
+            return `<label class="organizer-preset-toggle${checked?' is-selected':''}">
+              <input type="checkbox" data-organizer-rule-preset="${key}" ${checked?'checked':''} ${busy?'disabled':''}>
+              <span>${escapeHTML(labels[key])}</span>
+            </label>`;
+          }).join('')}
+        </div>
+      </div>
+      <div class="organizer-field">
+        <label for="organizer-rule-ext-input">${escapeHTML(t('自定义扩展名（用逗号或空格分隔）','Custom extensions (comma or space separated)'))}</label>
+        <input id="organizer-rule-ext-input" class="organizer-input" type="text" data-organizer-rule-extensions placeholder="${escapeHTML(t('例如：.psd, .fig, .blend','e.g. .psd, .fig, .blend'))}" value="${escapeHTML(ruleDraft.extensionsText)}" ${busy?'disabled':''}>
+      </div>
+      <p class="organizer-form-error" data-organizer-rule-error ${ruleDraft.error?'':'hidden'}>${escapeHTML(ruleDraft.error)}</p>
+      <div class="organizer-form-footer">
+        <button type="button" class="organizer-btn" data-organizer-rule-cancel ${busy?'disabled':''}>${escapeHTML(t('取消','Cancel'))}</button>
+        <button type="button" class="organizer-btn organizer-btn--primary" data-organizer-rule-save ${busy?'disabled':''}>${escapeHTML(t('保存规则','Save rule'))}</button>
+      </div>`;
+  };
+
+  const filteredPickerItems=(state)=>{
+    const items=state.organizer.items??[];
+    const q=(pickerDraft?.query||'').trim().toLowerCase();
+    const src=pickerDraft?.sourceId||'';
+    return items.filter(item=>{
+      if(src&&item.collectionId!==src)return false;
+      if(q&&!item.name.toLowerCase().includes(q))return false;
+      return true;
+    });
+  };
+
+  const renderPicker=()=>{
+    const host=root.querySelector('[data-organizer-picker-panel]');
+    if(!host)return;
+    if(!pickerDraft){host.hidden=true;host.innerHTML='';return;}
+    const state=getState(),busy=isBusy(state),collections=state.organizer.collections??[];
+    const byId=new Map(collections.map(c=>[c.id,c.title]));
+    const targetId=pickerDraft.mode==='move'?(state.organizer.selectedCollectionId||'default'):'';
+    const visible=filteredPickerItems(state);
+    const selectable=visible.filter(item=>pickerDraft.mode==='create'||item.collectionId!==targetId);
+    const count=pickerDraft.selected.size;
+    host.hidden=false;
+    host.innerHTML=`
+      ${pickerDraft.mode==='create'?`<div class="organizer-field">
+        <label for="organizer-picker-title-input">${escapeHTML(t('新收纳组件名称','New organizer name'))}</label>
+        <input id="organizer-picker-title-input" class="organizer-input" type="text" maxlength="80" data-organizer-picker-title value="${escapeHTML(pickerDraft.title)}" ${busy?'disabled':''}>
+      </div>`:''}
+      <div class="organizer-picker-filters">
+        <input type="search" class="organizer-input" data-organizer-picker-search placeholder="${escapeHTML(t('搜索桌面与收纳图标','Search icons'))}" value="${escapeHTML(pickerDraft.query)}" ${busy?'disabled':''}>
+        <select class="organizer-native-select" data-organizer-picker-filter aria-label="${escapeHTML(t('按来源筛选','Filter by collection'))}" ${busy?'disabled':''}>
+          <option value="">${escapeHTML(t('全部来源','All sources'))}</option>
+          ${collections.map(c=>`<option value="${escapeHTML(c.id)}"${pickerDraft.sourceId===c.id?' selected':''}>${escapeHTML(c.title)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="organizer-picker-toolbar">
+        <span data-organizer-picker-summary>${escapeHTML(t(`已选 ${count} 项`,`${count} selected`))}</span>
+        <div class="organizer-picker-toolbar__buttons">
+          <button type="button" class="organizer-btn organizer-btn--sm" data-organizer-picker-select-all ${busy||!selectable.length?'disabled':''}>${escapeHTML(t('全选当前','Select shown'))}</button>
+          <button type="button" class="organizer-btn organizer-btn--sm" data-organizer-picker-clear ${busy||!count?'disabled':''}>${escapeHTML(t('清空','Clear'))}</button>
+        </div>
+      </div>
+      <div class="organizer-picker-list" data-organizer-picker-list>
+        ${visible.length?visible.map(item=>{
+          const inTarget=pickerDraft.mode==='move'&&item.collectionId===targetId;
+          const checked=pickerDraft.selected.has(item.id);
+          const sourceTitle=byId.get(item.collectionId)||'';
+          return `<label class="organizer-picker-item${inTarget?' is-disabled':''}">
+            <span class="organizer-picker-item__left">
+              <input type="checkbox" data-organizer-picker-item="${escapeHTML(item.id)}" ${checked?'checked':''} ${busy||inTarget?'disabled':''}>
+              <span class="organizer-picker-item__name" title="${escapeHTML(item.name)}">${escapeHTML(item.name)}</span>
+            </span>
+            <span class="organizer-picker-item__meta">
+              <span class="organizer-badge organizer-badge--muted">${escapeHTML(kindLabel(item.kind))}</span>
+              <span class="organizer-badge">${escapeHTML(inTarget?t('已在当前收纳','Already here'):sourceTitle)}</span>
+              ${item.pinned?`<span class="organizer-badge organizer-badge--muted">${escapeHTML(t('已固定','Pinned'))}</span>`:''}
+            </span>
+          </label>`;
+        }).join(''):`<div class="organizer-empty-note">${escapeHTML(t('没有匹配的图标','No matching icons'))}</div>`}
+      </div>
+      <p class="organizer-form-error" data-organizer-picker-error ${pickerDraft.error?'':'hidden'}>${escapeHTML(pickerDraft.error)}</p>
+      <div class="organizer-form-footer">
+        <button type="button" class="organizer-btn" data-organizer-picker-cancel ${busy?'disabled':''}>${escapeHTML(t('取消','Cancel'))}</button>
+        <button type="button" class="organizer-btn organizer-btn--primary" data-organizer-picker-confirm ${busy||(pickerDraft.mode==='move'&&count===0)?'disabled':''}>${escapeHTML(pickerDraft.mode==='create'?t('创建并移入所选图标','Create & move selected'):t(`移入「${state.organizer.title}」`,`Move to "${state.organizer.title}"`))}</button>
+      </div>`;
+  };
+
+  const sync=()=>{
+    if(!root.querySelector('[data-organizer-rules-root]')){
+      ruleDraft=null;pickerDraft=null;awaitingRuleSave=false;awaitingPickerSave=false;
+      return;
+    }
+    const state=getState();
+    if(state.organizerStatus==='saved'){
+      if(awaitingRuleSave){awaitingRuleSave=false;ruleDraft=null;}
+      if(awaitingPickerSave){awaitingPickerSave=false;pickerDraft=null;}
+    }else if(state.organizerStatus==='error'||state.organizerStatus==='unavailable'){
+      awaitingRuleSave=false;
+      awaitingPickerSave=false;
+    }
+    if(pickerDraft){
+      const existingIds=new Set((state.organizer.items??[]).map(i=>i.id));
+      const targetId=pickerDraft.mode==='move'?(state.organizer.selectedCollectionId||'default'):'';
+      for(const id of [...pickerDraft.selected]){
+        const item=(state.organizer.items??[]).find(i=>i.id===id);
+        if(!existingIds.has(id)||(targetId&&item?.collectionId===targetId))pickerDraft.selected.delete(id);
+      }
+    }
+    renderRuleEditor();
+    renderPicker();
+  };
+
+  const onClick=event=>{
+    const button=event.target.closest?.('button');
+    if(!button||button.disabled)return;
+    const state=getState();
+    if(isBusy(state))return;
+
+    const preset=button.dataset.organizerPresetAdd;
+    if(preset){
+      const labels=presetLabels();
+      ruleDraft={
+        mode:'add',
+        name:preset==='custom'?t('自定义分类','Custom category'):(labels[preset]||t('新分类','New category')),
+        collectionId:'__standalone__',
+        presets:new Set(preset==='custom'?[]:[preset]),
+        extensionsText:'',
+        error:'',
+      };
+      renderRuleEditor();
+      root.querySelector('[data-organizer-rule-name]')?.focus();
+      return;
+    }
+
+    const editId=button.dataset.organizerRuleEdit;
+    if(editId){
+      const rule=(state.organizer.rules??[]).find(r=>r.id===editId);
+      if(!rule)return;
+      ruleDraft={
+        mode:'edit',
+        id:rule.id,
+        name:rule.name,
+        collectionId:rule.collectionId,
+        presets:new Set(rule.presets),
+        extensionsText:rule.extensions.join(', '),
+        error:'',
+      };
+      renderRuleEditor();
+      root.querySelector('[data-organizer-rule-name]')?.focus();
+      return;
+    }
+
+    if(button.hasAttribute('data-organizer-rule-cancel')){
+      ruleDraft=null;renderRuleEditor();return;
+    }
+
+    if(button.hasAttribute('data-organizer-rule-save')){
+      if(!ruleDraft)return;
+      const name=ruleDraft.name.trim();
+      if(!name||[...name].length>80){
+        ruleDraft.error=t('请输入 1-80 个字符的规则名称','Enter a rule name between 1 and 80 characters.');
+        renderRuleEditor();return;
+      }
+      const {extensions,invalid}=parseExtensionList(ruleDraft.extensionsText);
+      if(invalid.length){
+        ruleDraft.error=t(`扩展名格式无效：${invalid.join(', ')}（仅支持字母数字及 _ + -）`,`Invalid extensions: ${invalid.join(', ')}`);
+        renderRuleEditor();return;
+      }
+      const presets=[...ruleDraft.presets];
+      if(presets.length===0&&extensions.length===0){
+        ruleDraft.error=t('请至少选择一个预设类别或填写一个扩展名','Select at least one category or enter an extension.');
+        renderRuleEditor();return;
+      }
+      if(extensions.length>64){
+        ruleDraft.error=t('单条规则最多支持 64 个自定义扩展名','A rule supports at most 64 custom extensions.');
+        renderRuleEditor();return;
+      }
+      let ok=false;
+      if(ruleDraft.mode==='add'){
+        const payload={name,presets,extensions};
+        if(ruleDraft.collectionId==='__standalone__'){payload.collectionId='';payload.targetMode='standalone';}
+        else if(ruleDraft.collectionId==='__tab__'){payload.collectionId='';payload.targetMode='tab';}
+        else payload.collectionId=ruleDraft.collectionId;
+        ok=send('add-rule',payload);
+      }else{
+        ok=send('update-rule',{id:ruleDraft.id,name,collectionId:ruleDraft.collectionId,enabled:((state.organizer.rules??[]).find(r=>r.id===ruleDraft.id)?.enabled)??true,presets,extensions});
+      }
+      if(ok)awaitingRuleSave=true;
+      return;
+    }
+
+    if(button.hasAttribute('data-organizer-detach-tab')){
+      const collectionId=state.organizer.selectedCollectionId||'default';
+      send('detach-tab',{collectionId});
+      return;
+    }
+
+    const moveDir=button.dataset.organizerRuleMove;
+    if(moveDir&&button.dataset.ruleId){
+      send('move-rule',{id:button.dataset.ruleId,direction:moveDir});return;
+    }
+
+    const toggleId=button.dataset.organizerRuleToggle;
+    if(toggleId){
+      const enabled=button.dataset.ruleEnabled!=='true';
+      send('toggle-rule',{id:toggleId,enabled});return;
+    }
+
+    const deleteId=button.dataset.organizerRuleDelete;
+    if(deleteId){
+      if(ruleDraft?.mode==='edit'&&ruleDraft.id===deleteId){ruleDraft=null;renderRuleEditor();}
+      send('delete-rule',{id:deleteId});return;
+    }
+
+    const pickerMode=button.dataset.organizerOpenPicker;
+    if(pickerMode){
+      pickerDraft={
+        mode:pickerMode==='create'?'create':'move',
+        title:t('新建收纳','New collection'),
+        query:'',
+        sourceId:'',
+        selected:new Set(),
+        error:'',
+      };
+      renderPicker();
+      return;
+    }
+
+    if(button.hasAttribute('data-organizer-picker-cancel')){
+      pickerDraft=null;renderPicker();return;
+    }
+
+    if(button.hasAttribute('data-organizer-picker-select-all')){
+      if(!pickerDraft)return;
+      const targetId=pickerDraft.mode==='move'?(state.organizer.selectedCollectionId||'default'):'';
+      for(const item of filteredPickerItems(state)){
+        if(pickerDraft.mode==='create'||item.collectionId!==targetId)pickerDraft.selected.add(item.id);
+      }
+      renderPicker();return;
+    }
+
+    if(button.hasAttribute('data-organizer-picker-clear')){
+      if(!pickerDraft)return;
+      pickerDraft.selected.clear();renderPicker();return;
+    }
+
+    if(button.hasAttribute('data-organizer-picker-confirm')){
+      if(!pickerDraft)return;
+      const itemIds=[...pickerDraft.selected];
+      if(pickerDraft.mode==='create'){
+        const title=pickerDraft.title.trim();
+        if(!title||[...title].length>80){
+          pickerDraft.error=t('请输入 1-80 个字符的收纳名称','Enter a collection name between 1 and 80 characters.');
+          renderPicker();return;
+        }
+        if(send('create-collection',{title,itemIds}))awaitingPickerSave=true;
+      }else{
+        if(!itemIds.length)return;
+        const targetCollectionId=state.organizer.selectedCollectionId||'default';
+        if(send('move-items',{targetCollectionId,itemIds}))awaitingPickerSave=true;
+      }
+    }
+  };
+
+  const onInput=event=>{
+    const target=event.target;
+    if(ruleDraft){
+      if(target.matches?.('[data-organizer-rule-name]')){ruleDraft.name=target.value;ruleDraft.error='';}
+      else if(target.matches?.('[data-organizer-rule-extensions]')){ruleDraft.extensionsText=target.value;ruleDraft.error='';}
+    }
+    if(pickerDraft){
+      if(target.matches?.('[data-organizer-picker-title]')){pickerDraft.title=target.value;pickerDraft.error='';}
+      else if(target.matches?.('[data-organizer-picker-search]')){
+        const start=target.selectionStart,end=target.selectionEnd;
+        pickerDraft.query=target.value;
+        renderPicker();
+        const fresh=root.querySelector('[data-organizer-picker-search]');
+        if(fresh){fresh.focus();if(start!==null&&end!==null)fresh.setSelectionRange(start,end);}
+      }
+    }
+  };
+
+  const onChange=event=>{
+    const target=event.target;
+    if(ruleDraft){
+      if(target.matches?.('[data-organizer-rule-target]')){ruleDraft.collectionId=target.value;}
+      else if(target.matches?.('[data-organizer-rule-preset]')){
+        const key=target.dataset.organizerRulePreset;
+        if(target.checked)ruleDraft.presets.add(key);else ruleDraft.presets.delete(key);
+        target.closest('.organizer-preset-toggle')?.classList.toggle('is-selected',target.checked);
+        ruleDraft.error='';
+      }
+    }
+    if(pickerDraft){
+      if(target.matches?.('[data-organizer-picker-filter]')){pickerDraft.sourceId=target.value;renderPicker();}
+      else if(target.matches?.('[data-organizer-picker-item]')){
+        const id=target.dataset.organizerPickerItem;
+        if(target.checked)pickerDraft.selected.add(id);else pickerDraft.selected.delete(id);
+        renderPicker();
+      }
+    }
+  };
+
+  root.addEventListener('click',onClick);
+  root.addEventListener('input',onInput);
+  root.addEventListener('change',onChange);
+  return {
+    sync,
+    dispose(){
+      root.removeEventListener('click',onClick);
+      root.removeEventListener('input',onInput);
+      root.removeEventListener('change',onChange);
+    },
+  };
 }

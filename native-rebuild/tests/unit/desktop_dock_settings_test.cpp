@@ -88,9 +88,9 @@ struct Probe {
             Check(initialDefault,"legacy preferences reach WebView with running area enabled by default");
             Check(enabled&&!showRunning&&controlCenter&&pinnedCount==pinned.size(),
                   "real settings click updates native state while retaining fixed controls");
-            // Two pins, fixed Lume, launchpad, Start, control center and its separator;
+            // Two pins, fixed Lume, launchpad, Start, separator and 8 expanded control items;
             // running apps, duplicate running Lume and their separator disappear.
-            Check(visibleItems==pinned.size()+5,"native Dock hides its running section and retains the control-center separator");
+            Check(visibleItems==pinned.size()+4+dock::ControlItemCount,"native Dock hides its running section and retains the expanded controls");
             dock=DockWindow();Check(dock&&IsWindow(dock),"Dock window remains alive with running area hidden");
             CheckStored(false);
             phase=1;app->CloseManager();closedAt=GetTickCount64();
@@ -101,7 +101,7 @@ struct Probe {
             Check(reopenedDisabled,"reopened real WebView receives the persisted disabled setting before the next click");
             Check(showRunning&&enabled&&controlCenter&&pinnedCount==pinned.size(),
                   "reopened settings switch restores the native running area");
-            Check(visibleItems>pinned.size()+5,"manager's running Lume entry returns when running area is enabled");
+            Check(visibleItems>pinned.size()+4+dock::ControlItemCount,"manager's running Lume entry returns when running area is enabled");
             Check(DockWindow()==dock,"settings reopen and toggle reuse the same native Dock window");
             CheckStored(true);
             Check(!app->ClockRunning()&&!app->CalendarRunning(),"Dock settings do not enable unrelated widgets");

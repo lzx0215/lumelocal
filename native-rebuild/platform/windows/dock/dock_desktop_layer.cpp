@@ -100,11 +100,26 @@ void DockDesktopLayer::Start(HWND icons, HWND bar) {
 }
 void DockDesktopLayer::Stop() {
     if (summoned_) Restore();
+    if (pinned_ && icons_) window_layer::ConfigureDesktopOverlay(icons_, false);
     for (auto& hook : hooks_) { if (hook) UnhookWinEvent(hook); hook = nullptr; }
     if (icons_) KillTimer(icons_, FallbackTimer);
     watchers.erase(std::remove(watchers.begin(), watchers.end(), this), watchers.end());
     icons_ = bar_ = nullptr;
-    pending_ = covered_ = fallback_ = summoned_ = false;
+    pending_ = covered_ = fallback_ = summoned_ = pinned_ = false;
+}
+void DockDesktopLayer::SetPinned(bool pinned) {
+    if (pinned_ == pinned) return;
+    pinned_ = pinned;
+    if (pinned_) {
+        summoned_ = false;
+        if (summonFullscreenBypass_) {
+            if (bar_) window_layer::SetFullscreenBypass(bar_, false);
+            if (icons_) window_layer::SetFullscreenBypass(icons_, false);
+            summonFullscreenBypass_ = false;
+        }
+    }
+    if (icons_) window_layer::ConfigureDesktopOverlay(icons_, pinned_);
+    Place();
 }
 void DockDesktopLayer::Request() {
     if (!pending_ && icons_ && (covered_ || IsWindowVisible(icons_) || IsWindowVisible(bar_) || window_layer::WantsDesktop(icons_)))
@@ -128,6 +143,47 @@ void CALLBACK DockDesktopLayer::Event(HWINEVENTHOOK hook, DWORD event, HWND wind
 }
 void DockDesktopLayer::Place() {
     if (!icons_ || !bar_) return;
+    if (pinned_) {
+        if (window_layer::balancedIdle) {
+            KillTimer(icons_, FallbackTimer);
+            covered_ = true;
+            window_layer::Apply(icons_);
+            window_layer::Apply(bar_);
+            return;
+        }
+        if (const bool covered = FullscreenProtected(bar_); covered != covered_) {
+            covered_ = covered;
+            if (covered_) SetTimer(icons_, FallbackTimer, 700, nullptr);
+            else if (fallback_) SetTimer(icons_, FallbackTimer, 1500, nullptr);
+            else KillTimer(icons_, FallbackTimer);
+        }
+        if (covered_) {
+            for (const HWND window : {icons_, bar_}) {
+                if (!IsWindowVisible(window)) continue;
+                desktop_level::PlacementScope placement(window);
+                SetWindowPos(window, nullptr, 0, 0, 0, 0, Flags | SWP_NOZORDER | SWP_HIDEWINDOW);
+            }
+            return;
+        }
+        if (IsIconic(icons_)) ShowWindow(icons_, SW_SHOWNOACTIVATE);
+        if (IsIconic(bar_)) ShowWindow(bar_, SW_SHOWNOACTIVATE);
+        if (IsWindowVisible(icons_) && IsWindowVisible(bar_) &&
+            !IsIconic(icons_) && !IsIconic(bar_) &&
+            (GetWindowLongPtrW(icons_, GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+            (GetWindowLongPtrW(bar_, GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+            NextVisible(icons_) == bar_) {
+            const HWND below = NextVisible(bar_);
+            if (!below || desktop_level::SurfaceOwner(below) != bar_)
+                desktop_level::KeepOwnedGlassBelow(bar_);
+            return;
+        }
+        for (const HWND window : {bar_, icons_}) {
+            desktop_level::PlacementScope placement(window);
+            SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, Flags | SWP_SHOWWINDOW);
+        }
+        desktop_level::KeepOwnedGlassBelow(bar_);
+        return;
+    }
     if (summoned_ && !summonFullscreenBypass_ && FullscreenProtected(bar_)) summoned_ = false;
     if (summoned_) {
         covered_ = false;
@@ -239,7 +295,7 @@ void DockDesktopLayer::Place() {
     desktop_level::KeepOwnedGlassBelow(bar_);
 }
 bool DockDesktopLayer::Summon(bool allowFullscreen) {
-    if (!icons_ || !bar_) return false;
+    if (!icons_ || !bar_ || pinned_) return false;
     if (allowFullscreen) {
         if (!window_layer::SetFullscreenBypass(icons_, true)) return false;
         if (!window_layer::SetFullscreenBypass(bar_, true)) {

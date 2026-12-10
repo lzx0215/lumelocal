@@ -606,6 +606,40 @@ int Scenario() {
         Check(!IsWindowVisible(dock.Handle())&&!IsWindowVisible(dock.BarHandle()),"exclusive fullscreen protection remains active");
         policy={};Update(policy);SendMessageW(dock.Handle(),desktop_level::Message(),0,0);
         Check(IsWindowVisible(dock.Handle())&&IsWindowVisible(dock.BarHandle()),"exclusive protection exit restores Dock");
+
+        // Fixed mode: Dock stays WS_EX_TOPMOST over ordinary/maximized apps,
+        // automatically hides on true fullscreen, and returns to desktop layer when unfixed.
+        DockAppearance fixedLook;
+        fixedLook.fixed = true;
+        fixedLook.frosted = true;
+        Check(dock.Show(items, fixedLook), "enable fixed Dock mode");
+        ShowWindow(browser, SW_SHOWNOACTIVATE);
+        SetWindowPos(browser, HWND_TOP, info.rcWork.left, info.rcWork.top,
+                     info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top, flags);
+        SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
+        Check(IsWindowVisible(dock.Handle()) && IsWindowVisible(dock.BarHandle()) &&
+              (GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+              (GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TOPMOST) &&
+              desktop_level::Above(dock.Handle(), dock.BarHandle()) &&
+              desktop_level::Above(dock.BarHandle(), browser),
+              "fixed Dock stays topmost above ordinary maximized browser");
+        policy = {}; policy.foreignForeground = true; policy.fullscreen = {info.rcMonitor};
+        Update(policy);
+        SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
+        Check(!IsWindowVisible(dock.Handle()) && !IsWindowVisible(dock.BarHandle()),
+              "fixed Dock automatically hides on true fullscreen");
+        policy = {}; Update(policy);
+        SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
+        Check(IsWindowVisible(dock.Handle()) && IsWindowVisible(dock.BarHandle()) &&
+              (GetWindowLongPtrW(dock.Handle(), GWL_EXSTYLE) & WS_EX_TOPMOST),
+              "fixed Dock restores as topmost after leaving true fullscreen");
+        DockAppearance desktopLook;
+        desktopLook.fixed = false;
+        desktopLook.frosted = true;
+        Check(dock.Show(items, desktopLook), "disable fixed Dock mode");
+        SendMessageW(dock.Handle(), desktop_level::Message(), 0, 0);
+        BelowApplication(dock, browser, "unfixing returns Dock to desktop layer below browser");
+
         Stop();contextReader={};
     }
     Check(WaitFor([&] { return Surface(dock.BarHandle())!=nullptr; },3000),

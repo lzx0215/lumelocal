@@ -2,6 +2,7 @@
 // level, magnification, drag reordering, paging, search filtering, open/close
 // animation and ports. No program is started.
 #include "platform/windows/dock/dock_window.h"
+#include "platform/windows/dock/dock_appbar.h"
 #include "platform/windows/dock/launchpad_window.h"
 #include "platform/windows/widget_ui/desktop_level.h"
 #include "platform/windows/dock/dock_sources.h"
@@ -928,6 +929,76 @@ int main(int argc, char** argv) {
                  At(dropPad.Handle(), target.x + target.width / 2, target.y + target.height / 2));
     Check(movedInto == "C:\\Items\\a.txt|c1", "dropping an item on a collection moves it into the collection");
     dropPad.Stop();
+
+    {   // Simulated AppBar reservation and 4-edge layout bounds for fixed Dock.
+        using namespace lume::platform::windows;
+        const RECT mon{0, 0, 1920, 1080};
+        const auto stripBottom = DockAppBar::ClampStrip(mon, lume::dock::Edge::Bottom, 120);
+        const auto stripTop = DockAppBar::ClampStrip(mon, lume::dock::Edge::Top, 120);
+        const auto stripLeft = DockAppBar::ClampStrip(mon, lume::dock::Edge::Left, 120);
+        const auto stripRight = DockAppBar::ClampStrip(mon, lume::dock::Edge::Right, 120);
+        Check(stripBottom.left == 0 && stripBottom.right == 1920 && stripBottom.top == 960 && stripBottom.bottom == 1080,
+              "ClampStrip reserves bottom edge");
+        Check(stripTop.left == 0 && stripTop.right == 1920 && stripTop.top == 0 && stripTop.bottom == 120,
+              "ClampStrip reserves top edge");
+        Check(stripLeft.top == 0 && stripLeft.bottom == 1080 && stripLeft.left == 0 && stripLeft.right == 120,
+              "ClampStrip reserves left edge");
+        Check(stripRight.top == 0 && stripRight.bottom == 1080 && stripRight.left == 1800 && stripRight.right == 1920,
+              "ClampStrip reserves right edge");
+        const auto clamped = DockAppBar::ClampStrip(mon, lume::dock::Edge::Bottom, 900);
+        Check(clamped.bottom - clamped.top == 360, "ClampStrip caps thickness to one third of monitor span");
+
+        DockWindow fixedDock(GetModuleHandleW(nullptr), {
+            {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, true
+        });
+        for (const auto edge : {lume::dock::Edge::Bottom, lume::dock::Edge::Top, lume::dock::Edge::Left, lume::dock::Edge::Right}) {
+            DockAppearance look;
+            look.fixed = true;
+            look.edge = edge;
+            look.transparent = true;
+            Check(fixedDock.Show(items, look), "fixed Dock shows on edge");
+            Check(fixedDock.AppBarActive(), "fixed Dock activates simulated AppBar");
+            const RECT reserved = fixedDock.ReservedBounds();
+            const RECT barRect = fixedDock.ScreenBounds();
+            Check(!IsRectEmpty(&reserved) && !IsRectEmpty(&barRect), "fixed Dock has valid reserved and bar rects");
+            if (lume::dock::Vertical(edge))
+                Check(barRect.left >= reserved.left && barRect.right <= reserved.right, "vertical fixed bar fits in reserved strip");
+            else
+                Check(barRect.top >= reserved.top && barRect.bottom <= reserved.bottom, "horizontal fixed bar fits in reserved strip");
+        }
+        DockAppearance unfixed;
+        unfixed.fixed = false;
+        unfixed.transparent = true;
+        Check(fixedDock.Show(items, unfixed) && !fixedDock.AppBarActive(), "disabling fixed releases AppBar");
+
+        const std::vector<Item> threeZoneItems{
+            {Kind::Launchpad, {}, "Launchpad", false},
+            {Kind::StartMenu, {}, "Start", false},
+            {Kind::Lume, {}, "Lume", false, 0},
+            {Kind::Pinned, "C:\\Apps\\a.exe", "A", false, 0},
+            {Kind::Separator, {}, {}, false},
+            {Kind::Running, "C:\\Apps\\d.exe", "D", true},
+            {Kind::Separator, {}, {}, false},
+            {Kind::SystemTray, std::string(lume::dock::ControlWifi), "Wi-Fi", false},
+            {Kind::SystemTray, std::string(lume::dock::ControlDesktop), "显示桌面", false}};
+        DockAppearance threeZoneLook;
+        threeZoneLook.fixed = true;
+        threeZoneLook.transparent = true;
+        Check(fixedDock.Show(threeZoneItems, threeZoneLook), "three-zone fixed Dock shows");
+        const RECT fullBar = fixedDock.ScreenBounds();
+        const RECT leftTile = fixedDock.IconBounds(0);
+        const RECT centerTile = fixedDock.IconBounds(3);
+        const RECT rightTile = fixedDock.IconBounds(8);
+        Check(leftTile.right < centerTile.left && centerTile.right < rightTile.left,
+              "three-zone layout places left, center, and right groups in order");
+        const int barMid = (fullBar.left + fullBar.right) / 2;
+        Check(std::abs((leftTile.left - fullBar.left) - (fullBar.right - rightTile.right)) <= 4,
+              "left and right groups align symmetrically to opposite ends of the bar");
+        Check(centerTile.left < barMid && fixedDock.IconBounds(5).right > barMid,
+              "program icons are centered around the middle of the bar");
+
+        fixedDock.Stop();
+    }
 
     CoUninitialize();
     if (failures) return 1;

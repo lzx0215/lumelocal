@@ -25,22 +25,37 @@ bool Application(const std::filesystem::path& target){
     return extension==".exe"||extension==".com"||extension==".bat"||extension==".cmd"||
         extension==".msi"||extension==".appref-ms"||extension==".url";
 }
-bool ShortcutApplication(const std::filesystem::path& path){
+struct ShortcutTargetInfo {
+    bool application=true;
+    bool folder=false;
+    std::string extension;
+};
+ShortcutTargetInfo ResolveShortcutTarget(const std::filesystem::path& path){
     IShellLinkW* link=nullptr;
-    if(FAILED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link))))return true;
-    IPersistFile* file=nullptr;bool application=true;
+    if(FAILED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link))))return {};
+    IPersistFile* file=nullptr;ShortcutTargetInfo info;
     if(SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&file)))){
         if(SUCCEEDED(file->Load(path.c_str(),STGM_READ))){
             wchar_t raw[32768]{};
-            if(SUCCEEDED(link->GetPath(raw,32768,nullptr,SLGP_RAWPATH))&&*raw){
+            WIN32_FIND_DATAW findData{};
+            if(SUCCEEDED(link->GetPath(raw,32768,&findData,SLGP_RAWPATH))&&*raw){
                 // Classify by the stored target only: never probe a network or
                 // disconnected shortcut target while reading the desktop.
-                application=Application(raw);
+                const std::wstring_view rawView(raw);
+                const bool trailingSlash=!rawView.empty()&&(rawView.back()==L'\\'||rawView.back()==L'/');
+                info.folder=((findData.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)!=0)||trailingSlash;
+                if(info.folder){
+                    info.application=false;
+                }else{
+                    const std::filesystem::path target(raw);
+                    info.extension=OrganizerPathKey(target.extension().u8string());
+                    info.application=Application(target);
+                }
             }
         }
         file->Release();
     }
-    link->Release();return application;
+    link->Release();return info;
 }
 std::vector<std::wstring> DesktopRoots(const std::vector<std::wstring>& roots,bool& complete){
     if(!roots.empty())return roots;
@@ -82,8 +97,20 @@ organizer::DesktopSnapshot ReadDesktop(const std::atomic_bool& stop,const std::v
             if(bytes>organizer::MaxStateBytes-sourceBytes){result.complete=false;break;}
             sourceBytes+=bytes;
             const auto id=Id();if(id.empty()){result.complete=false;break;}
-            result.entries.push_back({{id,*normalized,name,kind,true},
-                !directoryEntry&&(extension==".lnk"?ShortcutApplication(path):Application(path))});
+            bool application=false,targetFolder=false;
+            std::string targetExtension;
+            if(directoryEntry){
+                targetFolder=true;
+            }else if(extension==".lnk"){
+                const auto resolved=ResolveShortcutTarget(path);
+                application=resolved.application;
+                targetFolder=resolved.folder;
+                targetExtension=resolved.extension;
+            }else{
+                application=Application(path);
+                targetExtension=extension;
+            }
+            result.entries.push_back({{id,*normalized,name,kind,true},application,targetFolder,std::move(targetExtension)});
         }
         if(error)result.complete=false;
     }

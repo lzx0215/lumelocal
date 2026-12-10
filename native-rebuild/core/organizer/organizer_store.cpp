@@ -32,6 +32,27 @@ std::optional<ItemKind> ParseKind(const Json& value){
     if(text=="shortcut")return ItemKind::Shortcut;
     return {};
 }
+const char* PresetName(CategoryPreset preset){
+    switch(preset){
+        case CategoryPreset::Applications:return "applications";
+        case CategoryPreset::Folders:return "folders";
+        case CategoryPreset::Images:return "images";
+        case CategoryPreset::Documents:return "documents";
+        case CategoryPreset::Videos:return "videos";
+        case CategoryPreset::Audio:return "audio";
+        case CategoryPreset::Archives:return "archives";
+        case CategoryPreset::Code:return "code";
+        default:return "";
+    }
+}
+std::optional<CategoryPreset> ParsePreset(const Json& value){
+    if(!value.is_string())return {};
+    const auto& text=value.get_ref<const std::string&>();
+    for(const auto preset:{CategoryPreset::Applications,CategoryPreset::Folders,CategoryPreset::Images,CategoryPreset::Documents,
+        CategoryPreset::Videos,CategoryPreset::Audio,CategoryPreset::Archives,CategoryPreset::Code})
+        if(text==PresetName(preset))return preset;
+    return {};
+}
 Json BoundsJson(const std::optional<Bounds>& value){
     if(!value)return nullptr;
     return Json{{"x",value->x},{"y",value->y},{"width",value->width},{"height",value->height}};
@@ -69,6 +90,7 @@ bool Encode(const State& state,std::string& output){
             for(const auto& item:collection.items){
                 Json row={{"id",item.id},{"path",item.path},{"name",item.name},{"kind",KindName(item.kind)}};
                 if(item.desktop)row["desktop"]=true;
+                if(item.pinned)row["pinned"]=true;
                 items.push_back(std::move(row));
             }
             Json row={{"id",collection.id},{"version",1},{"title",collection.title},
@@ -103,6 +125,20 @@ bool Encode(const State& state,std::string& output){
             if(!fresh.ignored.empty())row["ignored"]=fresh.ignored;
             document["newEntries"]=std::move(row);
         }
+        if(!state.rules.empty()){
+            Json rules=Json::array();
+            for(const auto& rule:state.rules){
+                Json row={{"id",rule.id},{"name",rule.name},{"collectionId",rule.collectionId},{"enabled",rule.enabled}};
+                if(!rule.presets.empty()){
+                    Json presets=Json::array();
+                    for(const auto preset:rule.presets)presets.push_back(PresetName(preset));
+                    row["presets"]=std::move(presets);
+                }
+                if(!rule.extensions.empty())row["extensions"]=rule.extensions;
+                rules.push_back(std::move(row));
+            }
+            document["rules"]=std::move(rules);
+        }
         auto encoded=document.dump();
         if(encoded.size()>MaxStateBytes)return false;
         output=std::move(encoded);return true;
@@ -119,7 +155,7 @@ bool Decode(std::string_view text,State& output,const TextKey& pathKey){
                 throw std::runtime_error("organizer duplicate key");
             return true;
         });
-        if(!HasKeys(value,{"version","collections"},{"retiredDesktop","newEntries"})||value.value("version",0)!=2)return false;
+        if(!HasKeys(value,{"version","collections"},{"retiredDesktop","newEntries","rules"})||value.value("version",0)!=2)return false;
         const auto& rows=value.at("collections");
         if(!rows.is_array()||rows.empty()||rows.size()>MaxCollections)return false;
         State state;std::set<std::string> collectionIds;
@@ -218,9 +254,10 @@ bool Decode(std::string_view text,State& output,const TextKey& pathKey){
             }
             std::set<std::string> ids,paths;
             for(const auto& row:input.at("items")){
-                if(!HasKeys(row,{"id","path","name","kind"},{"desktop"})||!row.at("id").is_string()||
+                if(!HasKeys(row,{"id","path","name","kind"},{"desktop","pinned"})||!row.at("id").is_string()||
                     !row.at("path").is_string()||!row.at("name").is_string())return false;
                 if(row.contains("desktop")&&!row.at("desktop").is_boolean())return false;
+                if(row.contains("pinned")&&!row.at("pinned").is_boolean())return false;
                 const auto kind=ParseKind(row.at("kind"));if(!kind)return false;
                 const auto& rowPath=row.at("path").get_ref<const std::string&>();
                 const auto& rowId=row.at("id").get_ref<const std::string&>();
@@ -229,9 +266,42 @@ bool Decode(std::string_view text,State& output,const TextKey& pathKey){
                 const auto pathKeyValue=pathKey(*normalized);
                 if(pathKeyValue.empty()||!paths.insert(pathKeyValue).second)return false;
                 if(row.at("name")!=DisplayName(*normalized,*kind))return false;
-                collection.items.push_back({rowId,*normalized,row.at("name").get<std::string>(),*kind,row.value("desktop",false)});
+                collection.items.push_back({rowId,*normalized,row.at("name").get<std::string>(),*kind,
+                    row.value("desktop",false),row.value("pinned",false)});
             }
             state.collections.push_back(std::move(collection));
+        }
+        if(value.contains("rules")){
+            const auto& rules=value.at("rules");
+            if(!rules.is_array()||rules.empty()||rules.size()>MaxRules)return false;
+            for(const auto& row:rules){
+                if(!HasKeys(row,{"id","name","collectionId","enabled"},{"presets","extensions"})||
+                    !row.at("id").is_string()||!row.at("name").is_string()||
+                    !row.at("collectionId").is_string()||!row.at("enabled").is_boolean())return false;
+                ClassificationRule rule;
+                rule.id=row.at("id").get<std::string>();
+                rule.name=row.at("name").get<std::string>();
+                rule.collectionId=row.at("collectionId").get<std::string>();
+                rule.enabled=row.at("enabled").get<bool>();
+                if(row.contains("presets")){
+                    const auto& presets=row.at("presets");
+                    if(!presets.is_array()||presets.empty())return false;
+                    for(const auto& entry:presets){
+                        const auto parsed=ParsePreset(entry);
+                        if(!parsed)return false;
+                        rule.presets.push_back(*parsed);
+                    }
+                }
+                if(row.contains("extensions")){
+                    const auto& extensions=row.at("extensions");
+                    if(!extensions.is_array()||extensions.empty()||extensions.size()>MaxRuleExtensions)return false;
+                    for(const auto& entry:extensions){
+                        if(!entry.is_string())return false;
+                        rule.extensions.push_back(entry.get<std::string>());
+                    }
+                }
+                state.rules.push_back(std::move(rule));
+            }
         }
         if(!Valid(state,pathKey))return false;
         output=std::move(state);return true;

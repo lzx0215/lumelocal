@@ -524,5 +524,116 @@ int main(){
             "byte-protection save failure preserves the original and backup without partial output");
         files.data.erase("oversized.json");files.data.erase("oversized.json.bak");
     }
+    {
+        // Custom classification rules & manual pinning.
+        Expect(NormalizeExtension("PSD")==std::optional<std::string>(".psd")&&
+            NormalizeExtension(" .fig ")==std::optional<std::string>(".fig")&&
+            !NormalizeExtension("")&&!NormalizeExtension("a.b")&&!NormalizeExtension(".bad/ext"),
+            "extension normalization handles leading dots, casing and rejects invalid input");
+        auto ruled=DesktopDefaults();
+        const auto appsId=ruled.collections[0].id;
+        const auto filesId=ruled.collections[1].id;
+        const auto imagesTabId=id(30001),docsTabId=id(30002),manualBoxId=id(30003);
+        Expect(CreateCollection(ruled,imagesTabId,u8"图片")==Change::Changed,"create images tab");
+        Find(ruled,imagesTabId)->parent=appsId;
+        Expect(CreateCollection(ruled,docsTabId,u8"文档")==Change::Changed,"create documents tab");
+        Find(ruled,docsTabId)->parent=appsId;
+        Expect(CreateCollection(ruled,manualBoxId,u8"工作常用")==Change::Changed,"create manual box");
+        SyncGroups(ruled);
+
+        const auto rule1Id=id(31001),rule2Id=id(31002);
+        ClassificationRule r1{rule1Id,u8"图片",imagesTabId,true,{CategoryPreset::Images},{".psd"}};
+        ClassificationRule r2{rule2Id,u8"文档",docsTabId,true,{CategoryPreset::Documents,CategoryPreset::Folders},{}};
+        Expect(AddRule(ruled,r1)==Change::Changed&&AddRule(ruled,r2)==Change::Changed,"add valid classification rules");
+        Expect(AddRule(ruled,{id(31003),u8"空规则",imagesTabId,true,{},{}})==Change::Invalid,"rule without presets or extensions rejected");
+        Expect(AddRule(ruled,{id(31004),u8"坏目标",id(39999),true,{CategoryPreset::Images},{}})==Change::Invalid,"rule targeting missing collection rejected");
+
+        // Roundtrip persistence of rules and pinned items.
+        std::string ruledJson;
+        Expect(Encode(ruled,ruledJson),"encode state with rules");
+        State decodedRules;
+        Expect(Decode(ruledJson,decodedRules,key)&&decodedRules.rules.size()==2&&
+            decodedRules.rules[0].presets==std::vector<CategoryPreset>{CategoryPreset::Images}&&
+            decodedRules.rules[0].extensions==std::vector<std::string>{".psd"},
+            "rules survive encode/decode roundtrip");
+        {
+            auto broken=nlohmann::json::parse(ruledJson);
+            broken["rules"][0]["extensions"]={".bad ext"};
+            Expect(!Decode(broken.dump(),decodedRules,key),"malformed rule extension rejected on decode");
+        }
+
+        // SyncDesktop: seed existing desktop items -> rules match immediately;
+        // .lnk targets classify via targetFolder/targetExtension.
+        ruled.newEntries.enabled=true;
+        DesktopSnapshot snap;snap.complete=true;
+        snap.entries={
+            {{id(32001),"C:\\Desktop\\app.exe",{},ItemKind::File},true,false,".exe"},
+            {{id(32002),"C:\\Desktop\\photo.png",{},ItemKind::File},false,false,".png"},
+            {{id(32003),"C:\\Desktop\\design.psd",{},ItemKind::File},false,false,".psd"},
+            {{id(32004),"C:\\Desktop\\notes.pdf",{},ItemKind::File},false,false,".pdf"},
+            {{id(32005),"C:\\Desktop\\ProjLink.lnk",{},ItemKind::Shortcut},false,true,""},
+            {{id(32006),"C:\\Desktop\\SpecLink.lnk",{},ItemKind::Shortcut},false,false,".pdf"},
+            {{id(32007),"C:\\Desktop\\other.bin",{},ItemKind::File},false,false,".bin"},
+        };
+        Expect(SyncDesktop(ruled,snap,key).changed,"initial desktop sync routes into custom rule tabs");
+        Expect(Find(ruled,appsId)->items.size()==1&&Find(ruled,appsId)->items[0].path=="C:\\Desktop\\app.exe","exe falls back to Desktop");
+        Expect(Find(ruled,imagesTabId)->items.size()==2,"png and psd routed to images rule tab");
+        Expect(Find(ruled,docsTabId)->items.size()==3,"pdf, folder shortcut and pdf shortcut routed to docs rule tab");
+        Expect(Find(ruled,filesId)->items.size()==1&&Find(ruled,filesId)->items[0].path=="C:\\Desktop\\other.bin","unmatched file falls back to Files");
+
+        // New desktop entry matching rule bypasses 新增; unmatched new entry goes to 新增.
+        const auto inboxId=id(33001);
+        snap.entries.push_back({{id(32008),"C:\\Desktop\\fresh.jpg",{},ItemKind::File},false,false,".jpg"});
+        snap.entries.push_back({{id(32009),"C:\\Desktop\\fresh.dat",{},ItemKind::File},false,false,".dat"});
+        Expect(SyncDesktop(ruled,snap,key,inboxId).changed,"new entries sync");
+        Expect(Find(ruled,imagesTabId)->items.size()==3,"new jpg matching rule goes straight to images tab");
+        Expect(Find(ruled,inboxId)&&Find(ruled,inboxId)->items.size()==1&&
+            Find(ruled,inboxId)->items[0].path=="C:\\Desktop\\fresh.dat","unmatched new entry goes to 新增");
+
+        // Manual move + pin: pinned item stays in manualBoxId even across rule reorder & sync.
+        const auto pdfItemId=Find(ruled,docsTabId)->items[0].id;
+        Expect(MoveItemsToCollection(ruled,manualBoxId,{pdfItemId},key,true)==Change::Changed&&
+            Find(ruled,manualBoxId)->items.size()==1&&Find(ruled,manualBoxId)->items[0].pinned,
+            "MoveItemsToCollection moves and pins item");
+        // Even pinning inside a rule/fallback tab keeps it there when rules change.
+        const auto psdItemId=Find(ruled,imagesTabId)->items[1].id;
+        Expect(MoveItemsToCollection(ruled,filesId,{psdItemId},key,true)==Change::Changed&&
+            Find(ruled,filesId)->items.back().pinned,"pinned item moved to Files stays pinned");
+        Expect(MoveRule(ruled,rule2Id,-1)==Change::Changed&&ruled.rules[0].id==rule2Id,"move rule up changes priority");
+        SyncDesktop(ruled,snap,key,id(33002));
+        Expect(Find(ruled,manualBoxId)->items.size()==1&&Find(ruled,filesId)->items.size()==2,
+            "pinned items are never pulled back by SyncDesktop");
+
+        // Rule priority: add .psd to rule2 (which is now higher priority) -> unpinned psd would move, pinned stays.
+        // Removing a file from desktop still prunes the pinned reference.
+        snap.entries.erase(std::remove_if(snap.entries.begin(),snap.entries.end(),
+            [](const DesktopEntry& e){return e.item.path=="C:\\Desktop\\notes.pdf";}),snap.entries.end());
+        Expect(SyncDesktop(ruled,snap,key,id(33002)).changed&&Find(ruled,manualBoxId)->items.empty(),
+            "deleting actual desktop file prunes pinned reference");
+
+        // Deleting rule keeps collection intact as manual; Reset preserves rules; deleting tab removes bound rule.
+        Expect(RemoveRule(ruled,rule1Id)==Change::Changed&&Find(ruled,imagesTabId)!=nullptr&&ruled.rules.size()==1,
+            "RemoveRule removes rule only and preserves collection");
+        Reset(*Find(ruled,appsId));
+        Expect(ruled.rules.size()==1,"Reset preserves custom classification rules");
+        Expect(DeleteTab(ruled,docsTabId)==Change::Changed&&ruled.rules.empty(),
+            "DeleteTab cleans up rules targeting the deleted tab");
+
+        // Applications preset: matches .exe and UWP/shell-namespace .lnk (application=true, empty targetExtension).
+        const auto appTabId=id(30004),appRuleId=id(31005);
+        Expect(CreateCollection(ruled,appTabId,u8"常用软件")==Change::Changed,"create applications rule tab");
+        ClassificationRule appRule{appRuleId,u8"常用软件",appTabId,true,{CategoryPreset::Applications},{}};
+        Expect(AddRule(ruled,appRule)==Change::Changed,"add Applications preset rule");
+        std::string appEncoded;
+        State appDecoded;
+        Expect(Encode(ruled,appEncoded)&&Decode(appEncoded,appDecoded,key)&&
+            appDecoded.rules.size()==1&&appDecoded.rules[0].presets==std::vector<CategoryPreset>{CategoryPreset::Applications},
+            "Applications preset survives encode/decode roundtrip");
+        snap.entries.push_back({{id(32010),"C:\\Desktop\\StoreApp.lnk",{},ItemKind::Shortcut},true,false,""});
+        Expect(SyncDesktop(ruled,snap,key,id(33003)).changed&&Find(ruled,appTabId)->items.size()==2&&
+            Find(ruled,appsId)->items.empty(),
+            "Applications preset matches both .exe and UWP shortcuts");
+        Expect(Valid(ruled,key),"state remains valid after all rule operations");
+    }
     std::cout<<"organizer model reference semantics passed\n";
 }

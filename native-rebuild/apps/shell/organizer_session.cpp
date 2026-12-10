@@ -95,11 +95,80 @@ std::string CreateUuid(){
     const std::wstring value(text);
     return OrganizerUtf8(std::wstring_view(value).substr(1,value.size()-2));
 }
+LRESULT CALLBACK RemoveGhostProcedure(HWND hwnd,UINT message,WPARAM w,LPARAM l){
+    if(message==WM_NCHITTEST)return HTTRANSPARENT;
+    return DefWindowProcW(hwnd,message,w,l);
+}
 // The organizer holds desktop icons: it stays above every other widget (and
 // below the Dock), so a clicked clock or player never covers its icons.
 WidgetWindowPorts Shelf(WidgetWindowPorts ports,std::function<float(float,float)> radius,
     std::function<std::optional<WidgetRect>(float,float)> reveal){
     ports.shelf=true;ports.glassScope=lume::platform::windows::glass_scope::Organizer;ports.cornerRadius=std::move(radius);ports.revealBounds=std::move(reveal);return ports;
+}
+const char* PresetName(organizer::CategoryPreset preset){
+    switch(preset){
+        case organizer::CategoryPreset::Applications:return "applications";
+        case organizer::CategoryPreset::Folders:return "folders";
+        case organizer::CategoryPreset::Images:return "images";
+        case organizer::CategoryPreset::Documents:return "documents";
+        case organizer::CategoryPreset::Videos:return "videos";
+        case organizer::CategoryPreset::Audio:return "audio";
+        case organizer::CategoryPreset::Archives:return "archives";
+        case organizer::CategoryPreset::Code:return "code";
+        default:return "";
+    }
+}
+std::optional<organizer::CategoryPreset> ParsePreset(std::string_view text){
+    for(const auto preset:{organizer::CategoryPreset::Applications,organizer::CategoryPreset::Folders,organizer::CategoryPreset::Images,
+        organizer::CategoryPreset::Documents,organizer::CategoryPreset::Videos,organizer::CategoryPreset::Audio,
+        organizer::CategoryPreset::Archives,organizer::CategoryPreset::Code})
+        if(text==PresetName(preset))return preset;
+    return {};
+}
+const char* ItemKindName(organizer::ItemKind kind){
+    return kind==organizer::ItemKind::Folder?"folder":kind==organizer::ItemKind::Shortcut?"shortcut":"file";
+}
+bool ParseRuleFields(const nlohmann::json& payload,std::vector<organizer::CategoryPreset>& presets,
+    std::vector<std::string>& extensions){
+    presets.clear();extensions.clear();
+    if(payload.contains("presets")){
+        if(!payload.at("presets").is_array())return false;
+        std::set<int> seen;
+        for(const auto& item:payload.at("presets")){
+            if(!item.is_string())return false;
+            const auto parsed=ParsePreset(item.get_ref<const std::string&>());
+            if(!parsed)return false;
+            if(seen.insert(static_cast<int>(*parsed)).second)presets.push_back(*parsed);
+        }
+    }
+    if(payload.contains("extensions")){
+        if(!payload.at("extensions").is_array())return false;
+        std::set<std::string> seen;
+        for(const auto& item:payload.at("extensions")){
+            if(!item.is_string())return false;
+            const auto norm=organizer::NormalizeExtension(item.get_ref<const std::string&>());
+            if(!norm)return false;
+            if(seen.insert(*norm).second){
+                if(extensions.size()>=organizer::MaxRuleExtensions)return false;
+                extensions.push_back(*norm);
+            }
+        }
+    }
+    return !presets.empty()||!extensions.empty();
+}
+bool ParseItemIds(const nlohmann::json& payload,const char* key,std::vector<std::string>& out,bool allowEmpty){
+    out.clear();
+    if(!payload.contains(key))return allowEmpty;
+    const auto& arr=payload.at(key);
+    if(!arr.is_array())return false;
+    std::set<std::string> seen;
+    for(const auto& entry:arr){
+        if(!entry.is_string())return false;
+        const auto& id=entry.get_ref<const std::string&>();
+        if(!organizer::ValidId(id)||!seen.insert(id).second)return false;
+        out.push_back(id);
+    }
+    return allowEmpty||!out.empty();
 }
 }
 std::vector<std::wstring> detail::OrganizerIconPathsForViewport(const organizer::Collection& collection,
@@ -513,6 +582,21 @@ struct OrganizerSession::Impl {
                         const auto client=ContentPoint(point.x*scale,point.y*scale);
                         const auto hit=c?HitOrganizer(static_cast<float>(b.width),static_cast<float>(b.height),*c,client.x,client.y,view):OrganizerHit{};
                         const auto target=hit.kind==OrganizerHit::Kind::Tab?TabId(hit.index):ContentId();
+                        if(owner.exporting&&!owner.exportSourceCollection.empty()&&!owner.exportItemIds.empty()){
+                            if(target==owner.exportSourceCollection){
+                                owner.exportDropCollection=target;owner.exportMoved=true;return true;
+                            }
+                            const auto source=owner.exportSourceCollection;
+                            const auto ids=owner.exportItemIds;
+                            bool changed=false;
+                            const bool ok=owner.Apply([&](auto& s){
+                                changed=organizer::MoveItems(s,source,target,ids,PathKey,true)==organizer::Change::Changed;
+                                if(changed)if(auto* dest=organizer::Find(s,target);dest&&dest->parent.empty()&&!dest->enabled)
+                                    dest->enabled=true;
+                            });
+                            if(ok){owner.exportDropCollection=target;owner.exportMoved=true;}
+                            owner.Publish(!ok);return ok;
+                        }
                         const bool ok=owner.AddPaths(target,paths);
                         if(ok&&owner.exporting)owner.exportDropCollection=target;
                         owner.Publish(!ok);return ok;
@@ -842,7 +926,7 @@ struct OrganizerSession::Impl {
             if(found==c->items.end())return;
             if(!removeGhost){
                 static const bool registered=[]{
-                    WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=DefWindowProcW;
+                    WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=RemoveGhostProcedure;
                     wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=RemoveGhostClass;
                     return RegisterClassExW(&wc)!=0||GetLastError()==ERROR_CLASS_ALREADY_EXISTS;
                 }();
@@ -1051,16 +1135,51 @@ struct OrganizerSession::Impl {
             Gdiplus::GdiplusStartupInput input;ULONG_PTR token=0;
             if(Gdiplus::GdiplusStartup(&token,&input,nullptr)!=Gdiplus::Ok)return;
             const auto paths=item?SelectedPaths():std::vector<std::string>{};
+            std::vector<std::string> selectedIds;
+            if(item){
+                const auto& sel=interaction.Selected();
+                if(!sel.empty())selectedIds=sel;
+                else if(view.selected&&*view.selected<c->items.size())selectedIds.push_back(c->items[*view.selected].id);
+            }
+            std::vector<LumeWidgetMenu::Action> moveTargets;
+            std::vector<std::string> moveTargetIds;
+            if(!selectedIds.empty()){
+                for(const auto& col:owner.state.collections){
+                    if(col.id==c->id)continue;
+                    const UINT cmd=LumeWidgetMenu::OrganizerMoveFirst+static_cast<UINT>(moveTargetIds.size());
+                    moveTargets.push_back({Wide(col.title),cmd,true});
+                    moveTargetIds.push_back(col.id);
+                }
+            }
             const auto tabId=c->id;
+            const bool canDetach=organizer::Tabs(owner.state,id).size()>1;
             menu=true;
             const auto command=LumeWidgetMenu::ShowOrganizer(window.Handle(),point,
                 c->mode==organizer::Mode::Collapsed,c->layout==organizer::Layout::List,c->frosted,c->locked,
-                owner.desktopSource.CanRecycle(paths),!paths.empty(),c->transparent);
+                owner.desktopSource.CanRecycle(paths),!paths.empty(),c->transparent,moveTargets,canDetach);
             menu=false;Gdiplus::GdiplusShutdown(token);
             if(command==1){if(ContentId()==tabId)owner.Close(*this,true);}
+            else if(command==LumeWidgetMenu::OrganizerDetachTab){
+                if(ContentId()==tabId&&organizer::Tabs(owner.state,id).size()>1){
+                    const auto b=window.Bounds();
+                    const organizer::Bounds detachBounds{b.x+32,b.y+32,
+                        std::clamp(b.width,ExpandedMinWidth,ExpandedMaxWidth),
+                        std::clamp(b.height,ExpandedMinHeight,ExpandedMaxHeight)};
+                    const bool ok=owner.Apply([&](auto& s){organizer::DetachTab(s,tabId,detachBounds);});
+                    owner.Publish(!ok);
+                }
+            }
             else if(command==LumeWidgetMenu::OrganizerDeleteIcon)DeleteIcons(paths);
             else if(command==LumeWidgetMenu::OrganizerRemoveIcon){
                 if(!paths.empty()&&ContentId()==tabId&&SelectedPaths()==paths)Command(command);
+            }
+            else if(command==LumeWidgetMenu::OrganizerMoveNew){
+                if(!selectedIds.empty()&&ContentId()==tabId)owner.MoveToNewCollection(*this,tabId,selectedIds);
+            }
+            else if(command>=LumeWidgetMenu::OrganizerMoveFirst&&
+                command<LumeWidgetMenu::OrganizerMoveFirst+static_cast<UINT>(moveTargetIds.size())){
+                if(!selectedIds.empty()&&ContentId()==tabId)
+                    owner.MoveToExistingCollection(*this,tabId,moveTargetIds[command-LumeWidgetMenu::OrganizerMoveFirst],selectedIds);
             }
             else Command(command);
         }
@@ -1335,8 +1454,8 @@ struct OrganizerSession::Impl {
                     RECT frame{};GetWindowRect(hwnd,&frame);
                     if(!PtInRect(&frame,screen)){
                         // Over the desktop the icons stay with us, as on the Dock;
-                        // over a program they are handed to it as files.
-                        if(owner.overDesktop(screen)){ShowRemoveGhost(screen);return 0;}
+                        // over another organizer or program they are handed off via OLE.
+                        if(!owner.OtherOrganizerAt(*this,screen)&&owner.overDesktop(screen)){ShowRemoveGhost(screen);return 0;}
                         HideRemoveGhost();
                         std::vector<std::wstring> paths;const auto ids=interaction.Dragged();
                         if(const auto* c=Collection())
@@ -1345,16 +1464,17 @@ struct OrganizerSession::Impl {
                         const auto sourceContent=ContentId();
                         PrepareExportImage();
                         CancelDrag();hover.reset();
-                        owner.exportDropCollection.reset();owner.exporting=true;
+                        owner.exportDropCollection.reset();owner.exportSourceCollection=sourceContent;owner.exportItemIds=ids;owner.exportMoved=false;owner.exporting=true;
                         const bool removed=owner.drag(hwnd,paths);
-                        owner.exporting=false;
+                        const bool moved=owner.exportMoved;
                         const bool returned=owner.exportDropCollection==sourceContent;
+                        owner.exporting=false;owner.exportMoved=false;owner.exportSourceCollection.clear();owner.exportItemIds.clear();
                         owner.exportDropCollection.reset();
                         exportImage={};
                         // Returning to the source is accepted as a duplicate by
                         // the receiver; it must not delete the original reference.
                         // A hover may have switched tabs while Shell held the drag.
-                        if(removed&&!returned&&!owner.stopped&&!stopping)RemoveIds(ids,sourceContent);
+                        if(removed&&!returned&&!moved&&!owner.stopped&&!stopping)RemoveIds(ids,sourceContent);
                         return 0;
                     }
                     HideRemoveGhost();
@@ -1658,6 +1778,23 @@ struct OrganizerSession::Impl {
         value["instances"]=std::max<std::size_t>(1,instances.size());
         value["instance"]=shown==instances.end()?1:static_cast<int>(shown-instances.begin())+1;
         value["collectNew"]=state.newEntries.enabled;
+        value["canDetach"]=host&&organizer::Tabs(state,host->id).size()>1;
+        nlohmann::json rules=nlohmann::json::array();
+        for(const auto& r:state.rules){
+            nlohmann::json presets=nlohmann::json::array();
+            for(const auto p:r.presets)presets.push_back(PresetName(p));
+            rules.push_back({{"id",r.id},{"name",r.name},{"collectionId",r.collectionId},
+                {"enabled",r.enabled},{"presets",std::move(presets)},{"extensions",r.extensions}});
+        }
+        value["rules"]=std::move(rules);
+        nlohmann::json items=nlohmann::json::array();
+        for(const auto& c:state.collections){
+            for(const auto& entry:c.items){
+                items.push_back({{"id",entry.id},{"name",entry.name},{"kind",ItemKindName(entry.kind)},
+                    {"collectionId",c.id},{"pinned",entry.pinned}});
+            }
+        }
+        value["items"]=std::move(items);
         return Wide(value.dump());
     }
     void Publish(bool failed){if(notify&&!stopped)notify(State(),failed);}
@@ -1713,6 +1850,7 @@ struct OrganizerSession::Impl {
         return ok;}
     void SynchronizeDesktop(organizer::DesktopSnapshot snapshot){
         if(stopped||applying||!automaticDesktop||!snapshot.complete||!Running())return;
+        lastDesktopSnapshot=snapshot;
         for(const auto& [id,entry]:entries){
             (void)id;
             if(entry->interaction.Dragging()||entry->marquee||entry->windowMoving||entry->editor||entry->menu)return;
@@ -1738,6 +1876,26 @@ struct OrganizerSession::Impl {
             if(ok&&result.limited)error="limit";
             if(notify)notify(State(),false);
         }else if(result.limited){error="limit";if(notify)notify(State(),false);}
+    }
+    bool ReconcileRules(organizer::State& next){
+        if(!lastDesktopSnapshot||!lastDesktopSnapshot->complete)return false;
+        auto synced=next;
+        const auto result=organizer::SyncDesktop(synced,*lastDesktopSnapshot,PathKey,CreateUuid());
+        if(result.changed){
+            for(auto& collection:synced.collections){
+                if(const auto* previous=organizer::Find(next,collection.id))collection.bounds=previous->bounds;
+                else if(collection.title==organizer::NewEntriesTitle&&collection.bounds){
+                    const auto* base=organizer::Host(next,organizer::DefaultCollectionId);
+                    const auto position=base?entries.find(base->id):entries.end();
+                    if(position!=entries.end()){
+                        const auto bounds=position->second->window.Bounds();
+                        collection.bounds->x=bounds.x+32;collection.bounds->y=bounds.y+32;
+                    }
+                }
+            }
+            next=std::move(synced);
+        }
+        return result.limited;
     }
     // The window's live size is the expanded size only while it is shown
     // expanded; a collapsed or temporarily expanded window updates position.
@@ -1804,7 +1962,7 @@ struct OrganizerSession::Impl {
             auto kind=(attributes&FILE_ATTRIBUTE_DIRECTORY)?organizer::ItemKind::Folder:organizer::ItemKind::File;
             if(kind==organizer::ItemKind::File&&PathKey(std::filesystem::u8path(*normalized).extension().u8string())==".lnk")kind=organizer::ItemKind::Shortcut;
             const auto id=CreateUuid();if(id.empty()){error="runtime";return false;}
-            items.push_back({id,*normalized,{},kind});
+            items.push_back({id,*normalized,{},kind,false,exporting});
         }
         auto next=*collection;const auto change=organizer::AddItems(next,items,PathKey);
         if(change==organizer::Change::Invalid||change==organizer::Change::Limit){error=change==organizer::Change::Limit?"limit":"invalid";return false;}
@@ -1815,6 +1973,41 @@ struct OrganizerSession::Impl {
             ok=Apply([&](auto& value){organizer::Find(value,collectionId)->items=std::move(next.items);});
         if(ok&&!failure.empty()){error=failure;return false;}
         return ok;
+    }
+    void MoveToNewCollection(Entry& source,const std::string& fromId,const std::vector<std::string>& itemIds){
+        const auto id=CreateUuid();if(id.empty()){error="runtime";Publish(true);return;}
+        const auto bounds=source.window.Bounds();const auto* collection=organizer::Find(state,fromId);
+        const bool frosted=collection&&collection->frosted;
+        const bool transparent=collection&&collection->transparent;
+        bool limitHit=false;
+        const bool ok=Apply([&](auto& value){
+            const auto change=organizer::CreateCollection(value,id,u8"新建收纳",
+                organizer::Bounds{bounds.x+32,bounds.y+32,organizer::NewCollectionDefaultWidth,organizer::NewCollectionDefaultHeight});
+            if(change==organizer::Change::Limit){limitHit=true;return;}
+            if(change==organizer::Change::Changed){
+                auto* added=organizer::Find(value,id);
+                added->frosted=frosted;added->transparent=transparent;
+                organizer::MoveItems(value,fromId,id,itemIds,PathKey,true);
+            }
+        });
+        if(ok&&limitHit){error="limit";Publish(true);return;}
+        if(ok){
+            source.interaction.Clear();source.view.selected.reset();source.SyncSelection();
+        }
+        Publish(!ok);
+    }
+    void MoveToExistingCollection(Entry& source,const std::string& fromId,const std::string& targetId,const std::vector<std::string>& itemIds){
+        if(!organizer::Find(state,targetId))return;
+        const bool ok=Apply([&](auto& value){
+            if(organizer::MoveItems(value,fromId,targetId,itemIds,PathKey,true)==organizer::Change::Changed){
+                if(auto* target=organizer::Find(value,targetId);target&&target->parent.empty()&&!target->enabled)
+                    target->enabled=true;
+            }
+        });
+        if(ok){
+            source.interaction.Clear();source.view.selected.reset();source.SyncSelection();
+        }
+        Publish(!ok);
     }
     void Create(Entry& source){
         const auto id=CreateUuid();if(id.empty()){error="runtime";Publish(true);return;}
@@ -1845,6 +2038,236 @@ struct OrganizerSession::Impl {
             organizer::Rename(*organizer::Find(next,command.collectionId),*title);
         });
         return State(true,saved);
+    }
+    organizer::Bounds StandaloneBoundsForHost(const organizer::Collection* host)const{
+        organizer::Bounds bounds{32,32,organizer::NewCollectionDefaultWidth,organizer::NewCollectionDefaultHeight};
+        if(host){
+            if(const auto it=entries.find(host->id);it!=entries.end()&&it->second->window.Handle()){
+                const auto b=it->second->window.Bounds();
+                bounds.x=b.x+32;bounds.y=b.y+32;
+            }else if(host->bounds){
+                bounds.x=host->bounds->x+32;bounds.y=host->bounds->y+32;
+            }
+        }
+        return bounds;
+    }
+    std::optional<std::wstring> HandleCommand(std::wstring_view message){
+        const auto utf8=OrganizerUtf8(message);
+        const auto doc=nlohmann::json::parse(utf8,nullptr,false);
+        if(!doc.is_object()||doc.value("version",0)!=1||doc.value("scope",std::string{})!="organizer")return {};
+        if(stopped||applying)return State(true,false);
+        if(!doc.contains("action")||!doc.at("action").is_string()){error="invalid";return State(true,false);}
+        const auto& action=doc.at("action").get_ref<const std::string&>();
+        const auto hasItem=[&](const std::string& id){
+            for(const auto& c:state.collections)
+                for(const auto& entry:c.items)if(entry.id==id)return true;
+            return false;
+        };
+        const auto refreshLive=[&]{
+            if(automaticDesktop&&(!lastDesktopSnapshot||!lastDesktopSnapshot->complete)&&desktopSource.Running())
+                desktopSource.Refresh();
+        };
+        if(action=="add-rule"){
+            if(!doc.contains("name")||!doc.at("name").is_string()){error="invalid";return State(true,false);}
+            const auto name=organizer::SanitizeTitle(doc.at("name").get_ref<const std::string&>());
+            std::vector<organizer::CategoryPreset> presets;
+            std::vector<std::string> extensions;
+            if(!name||!ParseRuleFields(doc,presets,extensions)){error="invalid";return State(true,false);}
+            std::string targetMode="standalone";
+            if(doc.contains("targetMode")){
+                if(!doc.at("targetMode").is_string()){error="invalid";return State(true,false);}
+                targetMode=doc.at("targetMode").get<std::string>();
+                if(targetMode!="standalone"&&targetMode!="tab"){error="invalid";return State(true,false);}
+            }
+            std::string targetId;
+            if(doc.contains("collectionId")){
+                if(!doc.at("collectionId").is_string()){error="invalid";return State(true,false);}
+                targetId=doc.at("collectionId").get<std::string>();
+                if(!targetId.empty()&&!organizer::Find(state,targetId)){error="invalid";return State(true,false);}
+            }
+            if(state.rules.size()>=organizer::MaxRules||(targetId.empty()&&state.collections.size()>=organizer::MaxCollections)){
+                error="limit";return State(true,false);
+            }
+            const auto ruleId=CreateUuid();
+            const auto newTabId=targetId.empty()?CreateUuid():std::string{};
+            if(ruleId.empty()||(targetId.empty()&&newTabId.empty())){error="runtime";return State(true,false);}
+            const auto* shownHost=Shown();
+            const auto* primaryHost=organizer::Host(state,organizer::DefaultCollectionId);
+            const auto standaloneBounds=StandaloneBoundsForHost(shownHost?shownHost:primaryHost);
+            const bool inheritFrosted=shownHost&&shownHost->frosted;
+            const bool inheritTransparent=shownHost&&shownHost->transparent;
+            bool limited=false;
+            const bool saved=Apply([&](auto& s){
+                std::string dest=targetId;
+                if(dest.empty()){
+                    if(targetMode=="tab"){
+                        if(organizer::CreateCollection(s,newTabId,*name)==organizer::Change::Changed){
+                            const auto* host=organizer::Host(s,organizer::DefaultCollectionId);
+                            const std::string hostId=host?host->id:std::string(organizer::DefaultCollectionId);
+                            if(auto* created=organizer::Find(s,newTabId)){
+                                created->parent=hostId;
+                                if(const auto* ownerHost=organizer::Find(s,hostId)){
+                                    created->frosted=ownerHost->frosted;created->transparent=ownerHost->transparent;
+                                }
+                            }
+                            organizer::SyncGroups(s);
+                            dest=newTabId;
+                        }else{limited=true;return;}
+                    }else{
+                        if(organizer::CreateCollection(s,newTabId,*name,standaloneBounds)==organizer::Change::Changed){
+                            if(auto* created=organizer::Find(s,newTabId)){
+                                created->frosted=inheritFrosted;created->transparent=inheritTransparent;
+                            }
+                            dest=newTabId;
+                        }else{limited=true;return;}
+                    }
+                }
+                organizer::AddRule(s,{ruleId,*name,dest,true,presets,extensions});
+                limited=ReconcileRules(s);
+            });
+            if(saved&&limited)error="limit";
+            if(saved)refreshLive();
+            return State(true,saved&&!limited);
+        }
+        if(action=="update-rule"){
+            if(!doc.contains("id")||!doc.at("id").is_string()||
+               !doc.contains("name")||!doc.at("name").is_string()||
+               !doc.contains("collectionId")||!doc.at("collectionId").is_string()||
+               !doc.contains("enabled")||!doc.at("enabled").is_boolean()){error="invalid";return State(true,false);}
+            const auto& id=doc.at("id").get_ref<const std::string&>();
+            const auto& colId=doc.at("collectionId").get_ref<const std::string&>();
+            const auto name=organizer::SanitizeTitle(doc.at("name").get_ref<const std::string&>());
+            const bool enabled=doc.at("enabled").get<bool>();
+            std::vector<organizer::CategoryPreset> presets;
+            std::vector<std::string> extensions;
+            const bool exists=std::any_of(state.rules.begin(),state.rules.end(),[&](const auto& r){return r.id==id;});
+            if(!exists||!name||!organizer::Find(state,colId)||!ParseRuleFields(doc,presets,extensions)){
+                error="invalid";return State(true,false);
+            }
+            bool limited=false;
+            const bool saved=Apply([&](auto& s){
+                organizer::UpdateRule(s,{id,*name,colId,enabled,presets,extensions});
+                limited=ReconcileRules(s);
+            });
+            if(saved&&limited)error="limit";
+            if(saved)refreshLive();
+            return State(true,saved&&!limited);
+        }
+        if(action=="toggle-rule"){
+            if(!doc.contains("id")||!doc.at("id").is_string()||
+               !doc.contains("enabled")||!doc.at("enabled").is_boolean()){error="invalid";return State(true,false);}
+            const auto& id=doc.at("id").get_ref<const std::string&>();
+            const bool enabled=doc.at("enabled").get<bool>();
+            const bool exists=std::any_of(state.rules.begin(),state.rules.end(),[&](const auto& r){return r.id==id;});
+            if(!exists){error="invalid";return State(true,false);}
+            bool limited=false;
+            const bool saved=Apply([&](auto& s){
+                for(auto& r:s.rules)if(r.id==id){r.enabled=enabled;break;}
+                limited=ReconcileRules(s);
+            });
+            if(saved&&limited)error="limit";
+            if(saved)refreshLive();
+            return State(true,saved&&!limited);
+        }
+        if(action=="move-rule"){
+            if(!doc.contains("id")||!doc.at("id").is_string()||
+               !doc.contains("direction")||!doc.at("direction").is_string()){error="invalid";return State(true,false);}
+            const auto& id=doc.at("id").get_ref<const std::string&>();
+            const auto& dir=doc.at("direction").get_ref<const std::string&>();
+            if((dir!="up"&&dir!="down")||std::none_of(state.rules.begin(),state.rules.end(),[&](const auto& r){return r.id==id;})){
+                error="invalid";return State(true,false);
+            }
+            bool limited=false;
+            const bool saved=Apply([&](auto& s){
+                organizer::MoveRule(s,id,dir=="up"?-1:1);
+                limited=ReconcileRules(s);
+            });
+            if(saved&&limited)error="limit";
+            if(saved)refreshLive();
+            return State(true,saved&&!limited);
+        }
+        if(action=="delete-rule"){
+            if(!doc.contains("id")||!doc.at("id").is_string()){error="invalid";return State(true,false);}
+            const auto& id=doc.at("id").get_ref<const std::string&>();
+            if(std::none_of(state.rules.begin(),state.rules.end(),[&](const auto& r){return r.id==id;})){
+                error="invalid";return State(true,false);
+            }
+            const bool saved=Apply([&](auto& s){organizer::RemoveRule(s,id);});
+            return State(true,saved);
+        }
+        if(action=="create-collection"){
+            if(!doc.contains("title")||!doc.at("title").is_string()){error="invalid";return State(true,false);}
+            const auto title=organizer::SanitizeTitle(doc.at("title").get_ref<const std::string&>());
+            std::vector<std::string> itemIds;
+            if(!title||!ParseItemIds(doc,"itemIds",itemIds,true)){error="invalid";return State(true,false);}
+            for(const auto& itemId:itemIds)if(!hasItem(itemId)){error="invalid";return State(true,false);}
+            if(state.collections.size()>=organizer::MaxCollections){error="limit";return State(true,false);}
+            const auto newId=CreateUuid();if(newId.empty()){error="runtime";return State(true,false);}
+            const auto* shownHost=Shown();
+            const bool frosted=shownHost&&shownHost->frosted;
+            const bool transparent=shownHost&&shownHost->transparent;
+            const auto bounds=StandaloneBoundsForHost(shownHost);
+            const bool saved=Apply([&](auto& s){
+                if(organizer::CreateCollection(s,newId,*title,bounds)==organizer::Change::Changed){
+                    if(auto* added=organizer::Find(s,newId)){
+                        added->frosted=frosted;added->transparent=transparent;
+                    }
+                    if(!itemIds.empty())organizer::MoveItemsToCollection(s,newId,itemIds,PathKey,true);
+                }
+            });
+            if(saved){
+                const auto* prev=Shown();
+                selectedHost=newId;
+                if(Shown()!=prev&&glassChanged)glassChanged();
+            }
+            return State(true,saved);
+        }
+        if(action=="detach-tab"){
+            if(!doc.contains("collectionId")||!doc.at("collectionId").is_string()){
+                error="invalid";return State(true,false);
+            }
+            const auto& colId=doc.at("collectionId").get_ref<const std::string&>();
+            const auto* host=organizer::Host(state,colId);
+            if(!host||organizer::Tabs(state,host->id).size()<=1){
+                error="invalid";return State(true,false);
+            }
+            auto bounds=StandaloneBoundsForHost(host);
+            if(host->mode==organizer::Mode::Collapsed&&host->bounds){
+                bounds.width=std::clamp(host->bounds->width,ExpandedMinWidth,ExpandedMaxWidth);
+                bounds.height=std::clamp(host->bounds->height,ExpandedMinHeight,ExpandedMaxHeight);
+            }else if(const auto it=entries.find(host->id);it!=entries.end()&&it->second->window.Handle()){
+                const auto live=it->second->window.Bounds();
+                bounds.width=std::clamp(live.width,ExpandedMinWidth,ExpandedMaxWidth);
+                bounds.height=std::clamp(live.height,ExpandedMinHeight,ExpandedMaxHeight);
+            }
+            const bool saved=Apply([&](auto& s){organizer::DetachTab(s,colId,bounds);});
+            if(saved){
+                const auto* prev=Shown();
+                selectedHost=colId;
+                if(Shown()!=prev&&glassChanged)glassChanged();
+            }
+            return State(true,saved);
+        }
+        if(action=="move-items"){
+            if(!doc.contains("targetCollectionId")||!doc.at("targetCollectionId").is_string()){
+                error="invalid";return State(true,false);
+            }
+            const auto& targetId=doc.at("targetCollectionId").get_ref<const std::string&>();
+            std::vector<std::string> itemIds;
+            if(!organizer::Find(state,targetId)||!ParseItemIds(doc,"itemIds",itemIds,false)){
+                error="invalid";return State(true,false);
+            }
+            for(const auto& itemId:itemIds)if(!hasItem(itemId)){error="invalid";return State(true,false);}
+            const bool saved=Apply([&](auto& s){
+                if(organizer::MoveItemsToCollection(s,targetId,itemIds,PathKey,true)==organizer::Change::Changed){
+                    if(auto* target=organizer::Find(s,targetId);target&&target->parent.empty()&&!target->enabled)
+                        target->enabled=true;
+                }
+            });
+            return State(true,saved);
+        }
+        error="invalid";
+        return State(true,false);
     }
     std::optional<std::wstring> HandlePage(ui::PageCommand command){
         if(stopped||applying)return {};
@@ -1945,6 +2368,10 @@ struct OrganizerSession::Impl {
             }
         });
         Publish(!ok);
+    }
+    bool OtherOrganizerAt(const Entry& source,POINT screen)const{
+        for(const auto& [key,entry]:entries)if(entry.get()!=&source&&entry->WindowContains(screen))return true;
+        return false;
     }
     Entry* MergeTargetAt(const Entry& source,POINT screen){
         for(auto& [key,entry]:entries)if(entry.get()!=&source&&entry->HeaderContains(screen))return entry.get();
@@ -2057,7 +2484,10 @@ struct OrganizerSession::Impl {
     HINSTANCE instance;std::string path,error;Notify notify;std::function<void()> openSettings;OpenTarget open;DragTargets drag;MaterialSelectionHandler materialSelection;
     LocalSettingsFileStore localFiles;organizer::Store store;organizer::LoadedState loaded;organizer::State state;
     std::map<std::string,std::unique_ptr<Entry>> entries;bool stopped=false,applying=false;
-    bool exporting=false;std::optional<std::string> exportDropCollection;
+    bool exporting=false,exportMoved=false;
+    std::optional<std::string> exportDropCollection;
+    std::string exportSourceCollection;
+    std::vector<std::string> exportItemIds;
     std::vector<std::unique_ptr<Entry>> retired;
     struct PendingMerge{std::string source,target;bool tabOnly=false;};
     std::optional<PendingMerge> pendingMerge;
@@ -2072,6 +2502,7 @@ struct OrganizerSession::Impl {
     bool glassSlotsAssigned=false;
     std::function<void(uint32_t)> glassInherit;
     std::function<void()> glassChanged;
+    std::optional<organizer::DesktopSnapshot> lastDesktopSnapshot;
     DesktopOrganizerSource desktopSource;
 };
 OrganizerSession::OrganizerSession(HINSTANCE instance,std::string path,Notify notify,std::function<void()> settings,
@@ -2087,6 +2518,9 @@ uint32_t OrganizerSession::SelectedGlassScope()const{return impl_->SelectedGlass
 std::optional<std::wstring> OrganizerSession::HandlePage(ui::PageCommand c){return impl_->HandlePage(c);}
 std::optional<std::wstring> OrganizerSession::RenameFromPage(const ui::OrganizerRenamePageCommand& command){
     return impl_->RenameFromPage(command);
+}
+std::optional<std::wstring> OrganizerSession::HandleCommand(std::wstring_view message){
+    return impl_->HandleCommand(message);
 }
 std::wstring OrganizerSession::State()const{return impl_->State();}
 void OrganizerSession::Shutdown(){impl_->Shutdown();}

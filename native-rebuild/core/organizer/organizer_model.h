@@ -6,6 +6,7 @@
 #include <vector>
 namespace lume::organizer {
 inline constexpr std::size_t MaxCollections=64,MaxTitleLength=80;
+inline constexpr std::size_t MaxRules=64,MaxRuleExtensions=64,MaxExtensionLength=32;
 inline constexpr int NewCollectionDefaultWidth=260,NewCollectionDefaultHeight=680;
 // Bound serialized input/output resources for damaged data, not item counts.
 inline constexpr std::size_t MaxStateBytes=32*1024*1024;
@@ -13,6 +14,7 @@ inline constexpr const char* DefaultCollectionId="default";
 inline constexpr int DefaultIconSpacing=8;
 inline constexpr int MaximumIconSpacing=24;
 enum class ItemKind { File,Folder,Shortcut };
+enum class CategoryPreset { Applications,Folders,Images,Documents,Videos,Audio,Archives,Code };
 enum class Mode { Expanded,Collapsed };
 enum class Layout { Icons,List };
 enum class Accent { None,Blue,Green,Amber,Rose,Purple };
@@ -23,6 +25,13 @@ struct Item {
     std::string id,path,name;
     ItemKind kind=ItemKind::File;
     bool desktop=false; // An automatically maintained reference to an actual desktop entry.
+    bool pinned=false; // User manually moved this item into its collection; keep it there across syncs.
+};
+struct ClassificationRule {
+    std::string id,name,collectionId;
+    bool enabled=true;
+    std::vector<CategoryPreset> presets;
+    std::vector<std::string> extensions;
 };
 struct Collection {
     std::string id,title;
@@ -73,6 +82,7 @@ struct State {
     // desktop sync leaves their entries out, until Reset restores them.
     bool applicationsRetired=false,filesRetired=false;
     NewEntries newEntries;
+    std::vector<ClassificationRule> rules;
 };
 // Platform supplies Unicode case normalization; the domain owns no filesystem.
 using TextKey=std::function<std::string(std::string_view)>;
@@ -80,6 +90,9 @@ State Defaults();
 bool ValidId(std::string_view);
 bool ValidBounds(const Bounds&);
 std::optional<std::string> NormalizeLocalPath(std::string_view);
+std::optional<std::string> NormalizeExtension(std::string_view);
+const std::vector<std::string_view>& PresetExtensions(CategoryPreset);
+bool ValidRule(const ClassificationRule&,const State&);
 std::optional<std::string> SanitizeTitle(std::string_view);
 std::string DisplayName(std::string_view normalizedPath,ItemKind);
 bool Valid(const State&,const TextKey& pathKey);
@@ -128,8 +141,16 @@ bool PruneClosedEmpty(State&);
 // The default collection cannot be removed.
 Change DeleteTab(State&,std::string_view tabId);
 // Moves items between any two collections; duplicates in the target are
-// dropped from the source rather than copied twice.
-Change MoveItems(State&,std::string_view fromId,std::string_view toId,const std::vector<std::string>& itemIds,const TextKey& pathKey);
+// dropped from the source rather than copied twice. When pin is true, moved
+// items (and matching duplicates already in target) are marked pinned.
+Change MoveItems(State&,std::string_view fromId,std::string_view toId,const std::vector<std::string>& itemIds,const TextKey& pathKey,bool pin=false);
+// Moves items by ID from any collection(s) into targetId, setting pinned.
+Change MoveItemsToCollection(State&,std::string_view targetId,const std::vector<std::string>& itemIds,const TextKey& pathKey,bool pin=true);
+// Custom classification rules.
+Change AddRule(State&,ClassificationRule);
+Change UpdateRule(State&,const ClassificationRule&);
+Change RemoveRule(State&,std::string_view ruleId);
+Change MoveRule(State&,std::string_view ruleId,int delta);
 // Search keys must implement NFKC + lowercase, matching original organizer.js.
 bool HasSearchTerms(std::string_view,const TextKey& searchKey);
 std::vector<std::size_t> Search(const Collection&,std::string_view,const TextKey& searchKey);

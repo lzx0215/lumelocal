@@ -213,6 +213,20 @@ int main(int argc,char** argv){
         Pump(360);Check(center.Toggle(GetModuleHandleW(nullptr),owner,RECT{500,800,540,840},ControlCenterWindow::Material::None),"reopen after desktop dismissal");
         SendMessageW(center.Handle(),WM_ACTIVATEAPP,FALSE,0);Pump();Check(!center.IsOpen(),"switching applications dismisses the panel");
         Wait([&]{return !queue->Running();},"dismissal releases worker binding");
+        for (const auto section : {ControlCenterWindow::Section::Wifi, ControlCenterWindow::Section::Bluetooth,
+                                   ControlCenterWindow::Section::Volume, ControlCenterWindow::Section::Brightness}) {
+            Check(center.ToggleSection(section, GetModuleHandleW(nullptr), owner, RECT{500,800,540,840},
+                                       ControlCenterWindow::Material::None) && center.IsOpen(),
+                  "single-purpose control popup opens");
+            RECT compact{};
+            GetClientRect(center.Handle(), &compact);
+            Check(compact.right > 0 && compact.right < static_cast<LONG>(372u * GetDpiForWindow(center.Handle()) / 96u),
+                  "single-purpose popup uses narrower width than full panel");
+            Check(center.ToggleSection(section, GetModuleHandleW(nullptr), owner, RECT{500,800,540,840},
+                                       ControlCenterWindow::Material::None) && !center.IsOpen(),
+                  "second toggle closes single-purpose popup");
+        }
+        Wait([&]{return !queue->Running();},"single-purpose popup closes cleanly");
         Check(Children()==children,"native center creates no browser child processes");
     }
     DestroyWindow(owner);Pump();apartment.Close();SetThreadDesktop(previous);CloseDesktop(desktop);

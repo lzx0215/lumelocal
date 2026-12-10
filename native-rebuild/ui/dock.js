@@ -41,7 +41,7 @@ export function validDockState(message) {
   const keys=['version','type','enabled','running','material','reflection','systemTray',
     'iconScale','position','bottomOffset','iconSpacing','pinned','added',
     'materialStatus','loadStatus','error','result','saved'];
-  const optional=['screen','screenCount','reflectionRatio','reflectionTransparency','showRunning','runningPreview','animation','animateRestore','animateLaunch','animateClose','animationDuration','showStartMenu','launchpadEnabled','edge','summonEnabled','summonMode','summonShortcutCode','summonHotkeyRegistered','visibleItems','layersVisible','missingIcons','iconCachePaths','launchpadScale','launchpadIconScale','launchpadMaximized','launchpadRemoved','positionMode','positionOffset'];
+  const optional=['screen','screenCount','reflectionRatio','reflectionTransparency','showRunning','runningPreview','animation','animateRestore','animateLaunch','animateClose','animationDuration','showStartMenu','launchpadEnabled','edge','summonEnabled','fixed','summonMode','summonShortcutCode','summonHotkeyRegistered','visibleItems','layersVisible','missingIcons','iconCachePaths','launchpadScale','launchpadIconScale','launchpadMaximized','launchpadRemoved','positionMode','positionOffset'];
   return !!message&&typeof message==='object'&&!Array.isArray(message)&&
     keys.every(key=>Object.hasOwn(message,key))&&Object.keys(message).every(key=>keys.includes(key)||optional.includes(key))&&
     message.version===1&&message.type==='dock-state'&&
@@ -50,6 +50,7 @@ export function validDockState(message) {
     (message.screenCount===undefined||inRange(message.screenCount,0,64))&&
     ['reflectionRatio','reflectionTransparency'].every(key=>!Object.hasOwn(message,key)||inRange(message[key],0,100))&&
     (!Object.hasOwn(message,'summonEnabled')||typeof message.summonEnabled==='boolean')&&
+    (!Object.hasOwn(message,'fixed')||typeof message.fixed==='boolean')&&
     (!Object.hasOwn(message,'summonMode')||validDockSummonMode(message.summonMode))&&
     (!Object.hasOwn(message,'summonHotkeyRegistered')||typeof message.summonHotkeyRegistered==='boolean')&&
     (message.summonShortcutCode===undefined||validDockSummonShortcut(message.summonShortcutCode))&&
@@ -94,7 +95,7 @@ export function dockSummonShortcutFromEvent(event) {
 }
 
 const summonLabel=code=>shortcutLabel(code)||t('点击设置快捷键','Click to set shortcut');
-const usesSummonShortcut=dock=>dock.summonEnabled&&(dock.summonMode??dockSummonModeDefault)==='shortcut';
+const usesSummonShortcut=dock=>!dock.fixed&&dock.summonEnabled&&(dock.summonMode??dockSummonModeDefault)==='shortcut';
 const summonConflict=state=>state.dock.enabled&&usesSummonShortcut(state.dock)&&state.dock.summonShortcutCode&&
   !busy(state)&&state.dock.summonHotkeyRegistered===false?t('快捷键不可用，请换一组','Shortcut unavailable. Choose another.') : '';
 function summonShortcutRow(state){
@@ -107,12 +108,13 @@ function summonShortcutRow(state){
 }
 function summonModeRows(dock,disabled){
   const mode=dock.summonMode??dockSummonModeDefault;
+  const summonActive=!dock.fixed&&dock.summonEnabled;
   const options=[['shortcut',t('快捷键唤出','Keyboard shortcut')],['edge',t('滑动唤出','Screen edge')]];
-  return `<div class="setting-row" data-dock-summon-mode-row${dock.summonEnabled?'':' hidden'}>`+
+  return `<div class="setting-row" data-dock-summon-mode-row${summonActive?'':' hidden'}>`+
     `<span class="setting-row__label" id="dock-summon-mode-label">${t('唤出方式','Summon method')}</span>`+
     `<div class="island-appearance__segments" role="group" aria-labelledby="dock-summon-mode-label">${options.map(([value,label])=>
-      `<button type="button" data-dock-summon-mode="${value}" aria-pressed="${mode===value}" ${disabled||!dock.summonEnabled?'disabled':''}>${label}</button>`).join('')}</div></div>`+
-    `<p class="dock-summon-edge-hint" data-dock-summon-edge-hint${dock.summonEnabled&&mode==='edge'?'':' hidden'}>${t('鼠标滑动到 Dock 所在的屏幕边缘即可唤出。','Move the pointer to the screen edge where the Dock is placed to show it.')}</p>`;
+      `<button type="button" data-dock-summon-mode="${value}" aria-pressed="${mode===value}" ${disabled||!summonActive?'disabled':''}>${label}</button>`).join('')}</div></div>`+
+    `<p class="dock-summon-edge-hint" data-dock-summon-edge-hint${summonActive&&mode==='edge'?'':' hidden'}>${t('鼠标滑动到 Dock 所在的屏幕边缘即可唤出。','Move the pointer to the screen edge where the Dock is placed to show it.')}</p>`;
 }
 
 export function mountDockSummonShortcut(root,{getState,onShortcut,onCaptureChange}) {
@@ -237,6 +239,8 @@ export function dockPage(state,tab='dock') {
     appearance(`<div class="setting-row">${rangeControl('dock-icon-scale',t('图标大小','Icon size'),state.dock.iconScale,50,120,'%',disabled)}</div>`+
     `<div class="setting-row">${rangeControl('dock-icon-spacing',t('图标间距','Icon spacing'),state.dock.iconSpacing??10,4,24,' px',disabled)}</div>`)+
     settingsGroup(`<div class="setting-row"><label for="dock-edge">${t('Dock栏位置','Dock position')}</label><select id="dock-edge" aria-label="${t('Dock栏位置','Dock position')}" ${disabled?'disabled':''}>${dockEdges().map(([value,label])=>`<option value="${value}" ${edge===value?'selected':''}>${label}</option>`).join('')}</select></div>`+
+    `<div class="setting-row"><label>${t('固定 Dock 栏','Fixed Dock')}</label>${toggle(!!state.dock.fixed,t('固定 Dock 栏','Fixed Dock'),'dock-fixed',disabled)}</div>`+
+    `<p class="dock-summon-edge-hint" data-dock-fixed-hint>${t('开启后像任务栏一样预留屏幕边缘空间，最大化窗口自动避让，视频或游戏全屏时自动隐藏。','Reserves screen-edge space like the taskbar so maximized windows avoid the Dock, while automatically hiding for fullscreen videos or games.')}</p>`+
     `<div class="setting-row dock-position-row"><span class="setting-row__label" id="dock-position-label">${positionLabel}</span><div class="island-appearance__segments" id="dock-position-mode" role="group" aria-labelledby="dock-position-label">${positionOptions.map(([value,label])=>
       `<button type="button" data-dock-position="${value}" aria-pressed="${positionMode===value}" ${disabled?'disabled':''}>${label}</button>`).join('')}</div></div>`+
     `<div class="setting-row" data-dock-position-offset-row${positionMode==='center'?' hidden':''}>${rangeControl('dock-position-offset',t('偏移量','Offset'),state.dock.positionOffset??0,0,50,'%',disabled)}</div>`+
@@ -259,7 +263,8 @@ export function dockPage(state,tab='dock') {
     `<div class="setting-row dock-display-row" data-dock-running-style${state.dock.showRunning===false?' hidden':''}><span id="dock-running-style-label">${t('显示方式','Display style')}</span><div class="island-appearance__segments" role="group" aria-labelledby="dock-running-style-label">${[[false,t('图标','Icon')],[true,t('预览','Preview')]].map(([preview,label])=>
       `<button type="button" data-dock-running-preview="${preview}" aria-pressed="${preview===(state.dock.runningPreview??false)}" ${disabled?'disabled':''}>${label}</button>`).join('')}</div></div>`+
     (systemTrayAvailable?`<div class="setting-row"><label>${t('控制中心','Control center')}</label>${toggle(state.dock.systemTray,t('控制中心','Control center'),'dock-system-tray',disabled)}</div>`:''),t('显示','Display'))+
-    settingsGroup(`<div class="setting-row"><label>${t('启用唤出','Enable summon')}</label>${toggle(state.dock.summonEnabled,t('Dock 栏唤出','Summon Dock'),'dock-summon-enabled',disabled)}</div>`+
+    settingsGroup(`<div class="setting-row"><label>${t('启用唤出','Enable summon')}</label>${toggle(state.dock.summonEnabled,t('Dock 栏唤出','Summon Dock'),'dock-summon-enabled',disabled||!!state.dock.fixed)}</div>`+
+    `<p class="dock-summon-edge-hint" data-dock-summon-fixed-hint${state.dock.fixed?'':' hidden'}>${t('已开启固定 Dock 栏，无需唤出。','Fixed Dock is on; summon is disabled.')}</p>`+
     summonModeRows(state.dock,disabled)+summonShortcutRow(state),t('Dock 栏唤出','Summon Dock'))+
     settingsReset('dock-reset',disabled,{currentStyle:true}):
     `<div class="settings-details"><h3>${t('功能说明','About the Dock')}</h3>`+
@@ -359,19 +364,26 @@ export function syncDockControls(root,state) {
     button.setAttribute('aria-checked',String(state.dock.systemTray));syncSettingsControlBusy(button,disabled);
   });
   const reset=root.querySelector('[data-action="dock-reset"]');if(reset)syncSettingsControlBusy(reset,disabled);
+  const fixed=!!state.dock.fixed;
+  root.querySelectorAll('[data-action="dock-fixed"]').forEach(button=>{
+    button.classList.toggle('checked',fixed);
+    button.setAttribute('aria-checked',String(fixed));syncSettingsControlBusy(button,disabled);
+  });
   root.querySelectorAll('[data-action="dock-summon-enabled"]').forEach(button=>{
     button.classList.toggle('checked',state.dock.summonEnabled);
-    button.setAttribute('aria-checked',String(state.dock.summonEnabled));syncSettingsControlBusy(button,disabled);
+    button.setAttribute('aria-checked',String(state.dock.summonEnabled));syncSettingsControlBusy(button,disabled||fixed);
   });
-  const summonEnabled=state.dock.summonEnabled,summonMode=state.dock.summonMode??dockSummonModeDefault;
+  const summonFixedHint=root.querySelector('[data-dock-summon-fixed-hint]');
+  if(summonFixedHint)summonFixedHint.hidden=!fixed;
+  const summonActive=!fixed&&state.dock.summonEnabled,summonMode=state.dock.summonMode??dockSummonModeDefault;
   const summonModeRow=root.querySelector('[data-dock-summon-mode-row]');
-  if(summonModeRow)summonModeRow.hidden=!summonEnabled;
+  if(summonModeRow)summonModeRow.hidden=!summonActive;
   root.querySelectorAll('[data-dock-summon-mode]').forEach(button=>{
     button.setAttribute('aria-pressed',String(button.dataset.dockSummonMode===summonMode));
-    syncSettingsControlBusy(button,disabled||!summonEnabled);
+    syncSettingsControlBusy(button,disabled||!summonActive);
   });
   const edgeHint=root.querySelector('[data-dock-summon-edge-hint]');
-  if(edgeHint)edgeHint.hidden=!summonEnabled||summonMode!=='edge';
+  if(edgeHint)edgeHint.hidden=!summonActive||summonMode!=='edge';
   const shortcutRow=root.querySelector('.dock-summon-shortcut-row');
   if(shortcutRow)shortcutRow.hidden=!usesSummonShortcut(state.dock);
   const status=root.querySelector('[data-settings-scope="dock"] .status');

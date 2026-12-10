@@ -16,6 +16,7 @@ import {validRadialShortcut,validRadialState} from './radial.js';
 import {validDockState,validDockSummonMode,validDockSummonShortcut} from './dock.js';
 import {validIslandState,validIslandPreview} from './dynamic-island.js';
 import {validIslandNotificationCommand,validIslandNotificationState} from './island-notifications-protocol.js';
+import {validOrganizerCommand,validOrganizerRules,validOrganizerItems} from './organizer-protocol.js';
 import {validExpandedLayout} from './expanded-widgets.js';
 // "sevenSegment" and "pixel" are retired: the host shows "simple" for them.
 const styles = ["welfare", "mond", "insideDream", "simple", "largeDate", "analogClassic", "digitalCard", "analogMinimal", "analogSquare", "cityCard"];
@@ -418,10 +419,11 @@ export function validHostMessage(m) {
   }
   if (m.type === "organizer-state") {
     const required=[...widgetKeys,"title","count","mode","layout","collections"];
-    const optional=["iconScale","iconSpacing","showNames","instance","instances","collectNew","selectedCollectionId"];
+    const optional=["iconScale","iconSpacing","showNames","instance","instances","collectNew","selectedCollectionId","canDetach","rules","items"];
     if(!exactKeys(m,required,Object.keys(m).filter(key=>optional.includes(key))) ||
       ((m.instance !== undefined || m.instances !== undefined) && !validInstances(m,organizerMaxCollections)) ||
       (Object.hasOwn(m,"collectNew")&&typeof m.collectNew!=="boolean") ||
+      (Object.hasOwn(m,"canDetach")&&typeof m.canDetach!=="boolean") ||
       (Object.hasOwn(m,"iconScale")&&!integerIn(m.iconScale,50,120)) ||
       (Object.hasOwn(m,"iconSpacing")&&!integerIn(m.iconSpacing,0,24)) ||
       (Object.hasOwn(m,"showNames")&&typeof m.showNames!=="boolean"))return false;
@@ -439,6 +441,8 @@ export function validHostMessage(m) {
         typeof collection.running!=="boolean" || !integerIn(collection.count,0,Number.MAX_SAFE_INTEGER))return false;
       ids.add(collection.id);
     }
+    if(Object.hasOwn(m,"rules")&&!validOrganizerRules(m.rules,ids))return false;
+    if(Object.hasOwn(m,"items")&&!validOrganizerItems(m.items,ids))return false;
     const main=m.collections.find(collection=>collection.id==="default");
     const selected=Object.hasOwn(m,"selectedCollectionId")
       ?m.collections.find(collection=>collection.id===m.selectedCollectionId):main;
@@ -542,6 +546,9 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
     },
     islandTools(action,fields={}) {
       return postScoped('island-tools',action,fields,validIslandToolsCommand);
+    },
+    organizer(action,fields={}) {
+      return postScoped('organizer',action,fields,validOrganizerCommand);
     },
     // Every component's own liquid glass settings.
     glassSettings(action,fields={}) {
@@ -670,7 +677,7 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
             (action==='material' && materials.includes(value)) ||
             (action==='shortcut' && validRadialShortcut(value)))))) ||
         (kind === 'dock' && ((parts.length===2 && action==='reset') ||
-          (parts.length===3 && ((['enabled','reflection','showRunning','runningPreview','animation','animateRestore','animateLaunch','animateClose','showStartMenu','launchpadEnabled','systemTray','summonEnabled','summonCapture'].includes(action) && typeof value==='boolean') ||
+          (parts.length===3 && ((['enabled','reflection','showRunning','runningPreview','animation','animateRestore','animateLaunch','animateClose','showStartMenu','launchpadEnabled','systemTray','summonEnabled','summonCapture','fixed'].includes(action) && typeof value==='boolean') ||
             (action==='screen' && integerIn(value,0,64)) ||
             (action==='summonMode' && validDockSummonMode(value)) ||
             (action==='summonShortcut' && validDockSummonShortcut(value)) ||

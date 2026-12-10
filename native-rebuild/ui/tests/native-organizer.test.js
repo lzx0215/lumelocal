@@ -261,3 +261,49 @@ test('organizer switch immediately shows the requested direction, then settles o
     }
   }
 });
+
+test('organizer custom classification rules and manual icon selection contracts',()=>{
+  const sent=[];const bridge=createBridge({postMessage:value=>sent.push(value)});
+  assert.equal(bridge.organizer('add-rule',{name:'图片',presets:['images'],extensions:['.psd'],collectionId:'',targetMode:'standalone'}),true);
+  assert.equal(bridge.organizer('add-rule',{name:'常用软件',presets:['applications'],extensions:[],collectionId:'',targetMode:'tab'}),true);
+  assert.equal(bridge.organizer('detach-tab',{collectionId:'default'}),true);
+  assert.equal(bridge.organizer('update-rule',{id:'11111111-1111-4111-8111-111111111111',name:'图片',collectionId:'default',enabled:true,presets:['images'],extensions:[]}),true);
+  assert.equal(bridge.organizer('toggle-rule',{id:'11111111-1111-4111-8111-111111111111',enabled:false}),true);
+  assert.equal(bridge.organizer('move-rule',{id:'11111111-1111-4111-8111-111111111111',direction:'up'}),true);
+  assert.equal(bridge.organizer('delete-rule',{id:'11111111-1111-4111-8111-111111111111'}),true);
+  assert.equal(bridge.organizer('create-collection',{title:'工作区',itemIds:['22222222-2222-4222-8222-222222222222']}),true);
+  assert.equal(bridge.organizer('move-items',{targetCollectionId:'default',itemIds:['22222222-2222-4222-8222-222222222222']}),true);
+
+  assert.equal(bridge.organizer('add-rule',{name:'空',presets:[],extensions:[]}),false);
+  assert.equal(bridge.organizer('add-rule',{name:'坏模式',presets:['images'],extensions:[],targetMode:'other'}),false);
+  assert.equal(bridge.organizer('add-rule',{name:'坏后缀',presets:[],extensions:['bad ext']}),false);
+  assert.equal(bridge.organizer('move-items',{targetCollectionId:'default',itemIds:[]}),false);
+  assert.equal(sent.length,9);
+
+  const rules=[{id:'11111111-1111-4111-8111-111111111111',name:'图片',collectionId:'default',enabled:true,presets:['images'],extensions:['.psd']}];
+  const items=[{id:'22222222-2222-4222-8222-222222222222',name:'photo.png',kind:'file',collectionId:'default',pinned:true}];
+  const rich=message({rules,items,canDetach:true});
+  assert.equal(validHostMessage(rich),true);
+  assert.equal(validHostMessage(message({canDetach:'yes'})),false);
+  assert.equal(validHostMessage(message({rules:[{...rules[0],collectionId:'33333333-3333-4333-8333-333333333333'}]})),false);
+  assert.equal(validHostMessage(message({items:[{...items[0],kind:'other'}]})),false);
+
+  const reduced=reduce(initialState(),{type:'host',message:rich});
+  assert.deepEqual(reduced.organizer.rules,rules);
+  assert.deepEqual(reduced.organizer.items,items);
+  assert.equal(reduced.organizer.canDetach,true);
+
+  const html=organizerPage(reduced);
+  assert.equal((html.match(/class="setting-row(?:\s|")/g)||[]).length,6,'still keeps exact 6 setting-rows');
+  assert.doesNotMatch(html,/已收纳项目|Collected items|\d+ 个项目|\d+ items?/);
+  assert.ok(html.indexOf('data-organizer-open-picker="create"')<html.indexOf('id="organizer-material"'));
+  assert.match(html,/data-organizer-detach-tab(?:\s|>)/);
+  assert.doesNotMatch(html,/data-organizer-detach-tab[^>]*hidden/);
+  assert.match(organizerPage(reduce(initialState(),{type:'host',message:message({canDetach:false})})),/data-organizer-detach-tab[^>]*hidden/);
+  assert.match(html,/data-organizer-preset-add="applications"/);
+  assert.match(html,/data-organizer-preset-add="images"/);
+  assert.match(html,/data-organizer-rule-id="11111111-1111-4111-8111-111111111111"/);
+  assert.match(html,/data-organizer-open-picker="move"/);
+  assert.match(html,/data-organizer-open-picker="create"/);
+  assert.match(organizerPage(reduced,'details'),/自动分类规则[\s\S]*移动到收纳盒/);
+});

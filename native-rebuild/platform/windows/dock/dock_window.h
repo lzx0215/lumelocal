@@ -28,6 +28,7 @@ struct DockAppearance {
     int iconSpacing = dock::DefaultIconSpacing;
     std::optional<DisplayMonitor> monitor;
     bool animation = false;
+    bool fixed = false;
 };
 struct DockSystemTrayStatus {
     std::wstring time;
@@ -37,6 +38,20 @@ struct DockSystemTrayStatus {
     std::wstring volume;
     std::wstring input;
     std::wstring bluetooth;
+};
+struct DockControlStatus {
+    bool ready = false;
+    bool wifiAvailable = false, wifiOn = false, ethernet = false;
+    std::wstring wifiSsid;
+    int wifiSignal = 0;
+    bool bluetoothAvailable = false, bluetoothOn = false;
+    bool hotspotAvailable = false, hotspotOn = false;
+    bool airplaneAvailable = false, airplaneOn = false;
+    bool audioAvailable = false, muted = false;
+    int volume = 0;
+    bool brightnessAvailable = false;
+    int brightness = 0;
+    std::uint32_t accent = 0x0067c0;
 };
 struct DockWindowPorts {
     std::function<std::shared_ptr<const WidgetBitmap>(const dock::Item&)> icon;
@@ -68,6 +83,8 @@ struct DockWindowPorts {
     std::function<void(std::uint64_t handle)> focusWindow;
     std::function<DockSystemTrayStatus()> systemTray;
     bool publishSlots = true;
+    bool simulateAppBar = false;
+    std::function<DockControlStatus()> controlStatus = {};
 };
 // The Dock: a glass bar at desktop level, positioned in the primary work
 // area (bottom-centre by default), with a transparent icon layer above it so icons can magnify past the
@@ -106,6 +123,8 @@ public:
     bool LayersVisible() const;
     void RefreshDesktopLayer();
     RECT ScreenBounds() const; // the glass bar
+    bool AppBarActive() const;
+    RECT ReservedBounds() const;
     WidgetMaterialState MaterialState() const;
     // Width of the bar at rest.
     static float Width(const std::vector<dock::Item>&, float spacing = Gap);

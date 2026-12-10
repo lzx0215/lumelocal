@@ -15,6 +15,8 @@ public:
     ~DockDesktopLayer() { Stop(); }
     void Start(HWND icons, HWND bar);
     void Stop();
+    void SetPinned(bool pinned);
+    bool Pinned() const { return pinned_; }
     void Place();
     bool Summon(bool allowFullscreen = true);
     void Restore();
@@ -29,6 +31,6 @@ private:
     static void CALLBACK Event(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
     HWND icons_ = nullptr, bar_ = nullptr;
     std::array<HWINEVENTHOOK, 4> hooks_{};
-    bool pending_ = false, covered_ = false, fallback_ = false, summoned_ = false, summonFullscreenBypass_ = false;
+    bool pending_ = false, covered_ = false, fallback_ = false, summoned_ = false, summonFullscreenBypass_ = false, pinned_ = false;
 };
 }  // namespace lume::platform::windows

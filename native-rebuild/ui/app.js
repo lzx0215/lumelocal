@@ -27,7 +27,7 @@ import {mountDockSummonShortcut,syncDockControls} from './dock.js';
 import {islandStatus,syncIslandControls,validIslandHoverDelay,previewIslandHoverDelay} from './dynamic-island.js';
 import {createComponentSettingsController} from './component-settings.js';
 import {createComponentSettingsCommands} from './component-settings-commands.js';
-import {mountOrganizerTitleEditor} from './organizer.js';
+import {mountOrganizerTitleEditor,mountOrganizerManager} from './organizer.js';
 import {islandStyleWidgets} from './island-styles.js';
 import {mountExpandedWidgetPicker} from './expanded-widgets.js';
 import {mountTodoBoards} from './todo-board.js';
@@ -116,6 +116,14 @@ const componentCommands=createComponentSettingsCommands({getState:()=>state,requ
   send:(...command)=>bridge.send(...command),showNotice,resetGlass:component=>glass.reset(component)});
 const unmountOrganizerTitleEditor=mountOrganizerTitleEditor(content,{getState:()=>state,
   save:(collectionId,title)=>request('organizer','rename',collectionId,title)});
+const organizerManager=mountOrganizerManager(content,{getState:()=>state,
+  send:(action,fields)=>{
+    if(state.organizerStatus==='saving')return false;
+    dispatch({type:'request',scope:'organizer',key:action});
+    if(bridge.organizer(action,fields))return true;
+    dispatch({type:'unavailable',scope:'organizer'});
+    return false;
+  }});
 const unmountSelect=mountSettingsSelect(content,(id,value)=>componentCommands.select(id,value));
 const unmountChoice=mountSettingsChoice(content);
 const radialShortcut=mountRadialShortcut(content,{
@@ -131,6 +139,7 @@ const componentSettings=createComponentSettingsController({
   afterSync:(scope,nextState)=>{
     if(scope==='radial'||scope==='all')radialShortcut.sync();
     if(scope==='dock'||scope==='all')dockSummonShortcut.sync();
+    if(scope==='organizer'||scope==='all')organizerManager.sync();
     if(scope==='all')syncWallpaperControls(content,nextState,wallpaperPreview.playing);
     unmountChoice.refresh();
   },
@@ -299,6 +308,7 @@ function render() {
   }
   wallpaperScroll.restore(content,state);
   componentSettings.syncScopes(['radial','dock','dynamicIsland'],state);
+  organizerManager.sync();
   glass.sync();
   unmountChoice.refresh();
   syncDropZone();
@@ -585,7 +595,7 @@ content.addEventListener("click", (event) => {
     if(state.dock.showRunning&&preview!==state.dock.runningPreview)request('dock','runningPreview',preview);
   } else if (button.dataset.dockSummonMode) {
     const mode=button.dataset.dockSummonMode;
-    if(state.dock.summonEnabled&&mode!==state.dock.summonMode)request('dock','summonMode',mode);
+    if(!state.dock.fixed&&state.dock.summonEnabled&&mode!==state.dock.summonMode)request('dock','summonMode',mode);
   } else if (button.dataset.dockMaterial) {
     if(button.dataset.dockMaterial!==state.dock.material)request('dock','material',button.dataset.dockMaterial);
   } else if (button.dataset.dockPosition) {
@@ -809,6 +819,7 @@ window.addEventListener("beforeunload", () => {
   unmountWallpaperDrop();
   unmountSelect();
   unmountOrganizerTitleEditor();
+  organizerManager.dispose();
   unmountChoice();
   unmountRanges();
   radialShortcut.dispose();

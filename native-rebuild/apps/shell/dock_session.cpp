@@ -16,6 +16,7 @@
 #include "vendor/nlohmann/json.hpp"
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <shldisp.h>
 #include <shellapi.h>
 #include <iphlpapi.h>
 #include <imm.h>
@@ -44,7 +45,7 @@ constexpr UINT_PTR SettleTimer = 0x7b2, PollTimer = 0x7b3, PrepareTimer = 0x7b4;
 constexpr int SummonHotkeyId = 0x7b6;
 // LumeWidgetMenu command codes for the Dock menus.
 enum Command : UINT {
-    Close = 1, CloseWindow = 24, NoMaterial = 7, Liquid = 8, Frosted = 9, Settings = 11,
+    Close = 1, CloseWindow = 24, NoMaterial = 7, Liquid = 8, Frosted = 9, Settings = 11, ToggleFixed = 12,
     Pin = 20, Unpin = 21, Reveal = 22, RemoveAdded = 23, AddFiles = 30, AddFolders = 31,
     NewCollectionCommand = 40, RenameCollectionCommand = 40, DeleteCollectionCommand = 41,
     RemoveFromCollectionCommand = 42
@@ -158,7 +159,30 @@ struct DockSession::Impl {
     std::optional<NowPlaying> playing;
     ULONGLONG playingCheckedAt = 0;
     DockSystemTrayStatus trayStatus;
+    DockControlStatus controlStatus;
     lume::platform::windows::ControlCenterWindow controlCenter;
+    static DockControlStatus ConvertControlStatus(const ControlCenterStatus& s) {
+        DockControlStatus out;
+        out.ready = s.ready;
+        out.wifiAvailable = s.wifiAvailable;
+        out.wifiOn = s.wifiOn;
+        out.ethernet = s.ethernet;
+        out.wifiSsid = s.wifiSsid;
+        out.wifiSignal = s.wifiSignal;
+        out.bluetoothAvailable = s.bluetoothAvailable;
+        out.bluetoothOn = s.bluetoothOn;
+        out.hotspotAvailable = s.hotspotAvailable;
+        out.hotspotOn = s.hotspotOn;
+        out.airplaneAvailable = s.airplaneAvailable;
+        out.airplaneOn = s.airplaneOn;
+        out.audioAvailable = s.audioAvailable;
+        out.muted = s.muted;
+        out.volume = s.volume;
+        out.brightnessAvailable = s.brightnessAvailable;
+        out.brightness = s.brightness;
+        out.accent = s.accent;
+        return out;
+    }
     lume::platform::windows::ControlCenterWindow::Material ControlCenterLook() const {
         using M = lume::platform::windows::ControlCenterWindow::Material;
         return prefs.transparent ? M::None : prefs.frosted ? M::Frosted : M::Liquid;
@@ -211,7 +235,8 @@ struct DockSession::Impl {
                 EndSummon();
                 dock_sources::FocusWindow(handle);
             },
-            [this] { return trayStatus; }, slot == 0};
+            [this] { return trayStatus; }, slot == 0, options.verification,
+            [this] { return controlStatus; }};
     }
     std::vector<DisplayMonitor> ReadScreens() const {
         return options.monitors ? options.monitors() : ConnectedDisplayMonitors();
@@ -296,6 +321,10 @@ struct DockSession::Impl {
         module.resize(GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size())));
         if (const auto normalized = organizer::NormalizeLocalPath(OrganizerUtf8(module))) lumePath = *normalized;
         docks.push_back(std::make_unique<DockWindow>(instance, Ports(0)));
+        controlCenter.SetStatusObserver([this](const ControlCenterStatus& status) {
+            controlStatus = ConvertControlStatus(status);
+            for (std::size_t slot = 0; slot < projected.size(); ++slot) docks[slot]->RequestPaint();
+        });
         screens = ReadScreens();
         Load();
     }
@@ -446,6 +475,7 @@ struct DockSession::Impl {
         look.bottomOffset = value.bottomOffset;
         look.edge = value.edge;
         look.iconSpacing = value.iconSpacing;
+        look.fixed = value.fixed;
         return look;
     }
     static void ResetLook(dock::Preferences& value) {
@@ -471,6 +501,7 @@ struct DockSession::Impl {
         value.launchpadMaximized = false;
         value.lumeVisible = true;
         value.lumePosition = 0;
+        value.fixed = false;
     }
     bool Running() const { return ready && ActiveDock().Visible(); }
     std::wstring State(bool applied = false, bool saved = false) const {
@@ -490,7 +521,7 @@ struct DockSession::Impl {
             {"animateClose",prefs.animateClose},{"animationDuration",prefs.animationDuration}, {"iconScale", prefs.iconScale},
             {"reflectionRatio", prefs.reflectionRatio}, {"reflectionTransparency", prefs.reflectionTransparency},
             {"systemTray", dock::SystemTrayAvailable && prefs.controlCenter},
-            {"summonEnabled",prefs.summonEnabled}, {"summonShortcutCode",prefs.summonShortcutCode},
+            {"summonEnabled",prefs.summonEnabled}, {"fixed", prefs.fixed}, {"summonShortcutCode",prefs.summonShortcutCode},
             {"summonMode",dock::SummonModeName(prefs.summonMode)},
             {"summonHotkeyRegistered",summonHotkeyRegistered},
             {"launchpadScale",prefs.launchpadScale},{"launchpadIconScale",prefs.launchpadIconScale},
@@ -513,7 +544,8 @@ struct DockSession::Impl {
         std::vector<std::wstring> paths;
         if (!lumePath.empty()) paths.push_back(OrganizerWide(lumePath));
         for (const auto& item : items)
-            if (item.kind != dock::Kind::Collection && !item.path.empty()) paths.push_back(OrganizerWide(item.path));
+            if (item.kind != dock::Kind::Collection && item.kind != dock::Kind::SystemTray && !item.path.empty())
+                paths.push_back(OrganizerWide(item.path));
         // Keep collection previews warm before the rest of a large launchpad.
         for (const auto& collection : prefs.collections) {
             const auto members = dock::CollectionItems(collection, pathKey);
@@ -618,14 +650,17 @@ struct DockSession::Impl {
             if (!docks[slot]->Show(items, look)) { error = "runtime"; return false; }
         }
         // Ready in the background so the first click only shows the panel.
-        if (prefs.controlCenter) controlCenter.Prewarm(instance, ActiveDock().Handle(), ControlCenterLook());
+        if (prefs.controlCenter && !options.verification) {
+            controlCenter.Prewarm(instance, ActiveDock().Handle(), ControlCenterLook());
+            controlCenter.RefreshStatus(instance, ActiveDock().Handle(), ControlCenterLook());
+        }
         UpdateIcons();
         if (inventoryChanged && !applying && notify) notify(State(), false);
         return true;
     }
     bool WantsEdgeSummon() const {
         return ready && helper && !stopped && !gameIdle && !summonCapturing && prefs.enabled && prefs.summonEnabled &&
-            prefs.summonMode == dock::SummonMode::Edge;
+            !prefs.fixed && prefs.summonMode == dock::SummonMode::Edge;
     }
     bool EnsureSummonMouseHook() {
         if (!summonMouseHook)
@@ -645,7 +680,8 @@ struct DockSession::Impl {
         if (summonHotkeyRegistered && helper) UnregisterHotKey(helper, SummonHotkeyId);
         summonHotkeyRegistered = false;
         const auto code = prefs.summonShortcutCode;
-        if (!prefs.enabled || !prefs.summonEnabled || (prefs.summonMode == dock::SummonMode::Shortcut && !code)) EndSummon();
+        if (!prefs.enabled || !prefs.summonEnabled || prefs.fixed ||
+            (prefs.summonMode == dock::SummonMode::Shortcut && !code)) EndSummon();
         if (WantsEdgeSummon()) {
             if (resetEdge || !summonMouseHook) ResetSummonEdge();
             EnsureSummonMouseHook();
@@ -653,7 +689,7 @@ struct DockSession::Impl {
         }
         pendingEdgeSummon.reset();
         if (!summoned) ReleaseSummonMouseHook();
-        if (!helper || !ready || !prefs.enabled || !prefs.summonEnabled || !code || summonCapturing ||
+        if (!helper || !ready || !prefs.enabled || !prefs.summonEnabled || prefs.fixed || !code || summonCapturing ||
             prefs.summonMode != dock::SummonMode::Shortcut) return;
         const unsigned encoded = code / 256;
         UINT modifiers = MOD_NOREPEAT;
@@ -676,7 +712,7 @@ struct DockSession::Impl {
         summoned = true;
     }
     void BeginShortcutSummon() {
-        if (stopped || summonCapturing || !prefs.enabled || !prefs.summonEnabled ||
+        if (stopped || summonCapturing || !prefs.enabled || !prefs.summonEnabled || prefs.fixed ||
             prefs.summonMode != dock::SummonMode::Shortcut || !prefs.summonShortcutCode || !summonHotkeyRegistered) return;
         if (summoned) {
             EndSummon();
@@ -893,11 +929,12 @@ struct DockSession::Impl {
         if (stopped || applying || !dock::Valid(next, pathKey)) return false;
         applying = true;
         const auto previous = prefs;
-        if (next.edge != prefs.edge) {
+        if (next.edge != prefs.edge || next.fixed != prefs.fixed) {
             collectionPopup.Hide();
             launchpad.Hide();
             controlCenter.Close();
         }
+        if (next.fixed && !prefs.fixed) EndSummon();
         prefs = next;
         ResolveTargets();
         const bool ok = Runtime(next);
@@ -910,8 +947,15 @@ struct DockSession::Impl {
             applying = false;
             return false;
         }
+        if (next.fixed != previous.fixed) {
+            const auto updatedScreens = ReadScreens();
+            if (!updatedScreens.empty()) {
+                screens = updatedScreens;
+                projected = Targets();
+            }
+        }
         const bool summonEdgeChanged = next.summonMode != previous.summonMode || next.edge != previous.edge ||
-            next.summonEnabled != previous.summonEnabled;
+            next.summonEnabled != previous.summonEnabled || next.fixed != previous.fixed;
         if (summonEdgeChanged && (next.summonMode == dock::SummonMode::Edge || previous.summonMode == dock::SummonMode::Edge)) EndSummon();
         UpdateSummonTriggers(summonEdgeChanged);
         load = "loaded";
@@ -930,6 +974,21 @@ struct DockSession::Impl {
         error = "launchpad"; Changed(false);
         return false;
     }
+    void ToggleShowDesktop() {
+        Microsoft::WRL::ComPtr<IShellDispatch4> shell;
+        if (SUCCEEDED(CoCreateInstance(CLSID_Shell, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&shell))) && shell) {
+            if (SUCCEEDED(shell->ToggleDesktop())) return;
+        }
+        if (GetAsyncKeyState(VK_LWIN) < 0 || GetAsyncKeyState(VK_RWIN) < 0 ||
+            GetAsyncKeyState(VK_CONTROL) < 0 || GetAsyncKeyState(VK_MENU) < 0 || GetAsyncKeyState(VK_SHIFT) < 0) return;
+        INPUT input[4]{};
+        input[0].type = input[1].type = input[2].type = input[3].type = INPUT_KEYBOARD;
+        input[0].ki.wVk = VK_LWIN; input[0].ki.dwFlags = KEYEVENTF_EXTENDEDKEY;
+        input[1].ki.wVk = 'D';
+        input[2].ki.wVk = 'D'; input[2].ki.dwFlags = KEYEVENTF_KEYUP;
+        input[3].ki.wVk = VK_LWIN; input[3].ki.dwFlags = KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP;
+        SendInput(4, input, sizeof(INPUT));
+    }
     void Activate(std::size_t index) {
         if (index >= items.size()) return;
         const auto item = items[index];
@@ -942,7 +1001,36 @@ struct DockSession::Impl {
             const auto bounds = ActiveDock().ScreenBounds();
             if (dock::Vertical(prefs.edge)) { anchor.left = bounds.left; anchor.right = bounds.right; }
             else { anchor.top = bounds.top; anchor.bottom = bounds.bottom; }
-            controlCenter.Toggle(instance, ActiveDock().Handle(), anchor, ControlCenterLook(), prefs.edge);
+            const auto look = ControlCenterLook();
+            const HWND owner = ActiveDock().Handle();
+            if (item.path == dock::ControlWifi)
+                controlCenter.ToggleSection(ControlCenterWindow::Section::Wifi, instance, owner, anchor, look, prefs.edge);
+            else if (item.path == dock::ControlBluetooth)
+                controlCenter.ToggleSection(ControlCenterWindow::Section::Bluetooth, instance, owner, anchor, look, prefs.edge);
+            else if (item.path == dock::ControlHotspot) {
+                controlCenter.Close();
+                controlCenter.ToggleHotspot(instance, owner, look);
+            } else if (item.path == dock::ControlAirplane) {
+                controlCenter.Close();
+                controlCenter.ToggleAirplane(instance, owner, look);
+            } else if (item.path == dock::ControlVolume)
+                controlCenter.ToggleSection(ControlCenterWindow::Section::Volume, instance, owner, anchor, look, prefs.edge);
+            else if (item.path == dock::ControlBrightness)
+                controlCenter.ToggleSection(ControlCenterWindow::Section::Brightness, instance, owner, anchor, look, prefs.edge);
+            else if (item.path == dock::ControlTray) {
+                controlCenter.Close();
+                controlCenter.OpenTrayOverflow(instance, owner, anchor, look);
+            } else if (item.path == dock::ControlSettings) {
+                controlCenter.Close();
+                controlCenter.OpenSystemSettings(owner);
+            } else if (item.path == dock::ControlDesktop) {
+                controlCenter.Close();
+                collectionPopup.Hide();
+                EndSummon();
+                ToggleShowDesktop();
+            } else {
+                controlCenter.Toggle(instance, owner, anchor, look, prefs.edge);
+            }
             return;
         }
         case dock::Kind::Launchpad: ToggleLaunchpad(); return;
@@ -1064,11 +1152,11 @@ struct DockSession::Impl {
         const bool onDock = item && (item->kind == dock::Kind::Pinned || item->kind == dock::Kind::Lume ||
                                      item->kind == dock::Kind::StartMenu);
         const UINT command = Menu([&] {
-            if (!itemMenu) return LumeWidgetMenu::ShowDock(ActiveDock().Handle(), point, prefs.frosted, prefs.transparent, prefs.showStartMenu);
+            if (!itemMenu) return LumeWidgetMenu::ShowDock(ActiveDock().Handle(), point, prefs.frosted, prefs.transparent, prefs.showStartMenu, prefs.fixed);
             return LumeWidgetMenu::ShowDockItem(ActiveDock().Handle(), point, onDock, false, false,
                                                 true, prefs.frosted, prefs.transparent,
                                                 item->kind == dock::Kind::Running && !IsLumePath(item->path),
-                                                prefs.showStartMenu);
+                                                prefs.showStartMenu, prefs.fixed);
         });
         if (stopped || !ready) return;
         if (RequestMenuMaterial(command)) return;
@@ -1108,6 +1196,7 @@ struct DockSession::Impl {
         case Frosted: next.frosted = true; next.transparent = false; Update(next); break;
         case NoMaterial: next.transparent = true; Update(next); break;
         case Settings: if (openSettings) openSettings(); break;
+        case ToggleFixed: next.fixed = !next.fixed; Update(next); break;
         case Close: next.enabled = false; Update(next); break;
         default: break;
         }
@@ -1444,6 +1533,8 @@ struct DockSession::Impl {
             case PageCommand::DockSystemTrayOff: next.controlCenter = false; break;
             case PageCommand::DockSummonEnable: next.summonEnabled = true; break;
             case PageCommand::DockSummonDisable: next.summonEnabled = false; break;
+            case PageCommand::DockFixedOn: next.fixed = true; break;
+            case PageCommand::DockFixedOff: next.fixed = false; break;
             case PageCommand::DockSummonShortcutMode: next.summonMode = dock::SummonMode::Shortcut; break;
             case PageCommand::DockSummonEdgeMode: next.summonMode = dock::SummonMode::Edge; break;
             case PageCommand::DockPositionModeCenter: next.positionMode = dock::PositionCenter; break;

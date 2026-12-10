@@ -1,8 +1,15 @@
 #pragma once
 #include "core/organizer/organizer_model.h"
 namespace lume::organizer {
-struct DesktopEntry {Item item;bool application=false;};
+struct DesktopEntry {
+    Item item;
+    bool application=false;
+    bool targetFolder=false;
+    std::string targetExtension;
+};
 struct DesktopSnapshot {std::vector<DesktopEntry> entries;bool complete=false;};
+// Returns the collectionId of the highest-priority enabled rule matching entry, or empty.
+std::string MatchClassificationRule(const State&,const DesktopEntry&);
 // One window with Desktop and Files tabs for first use; no desktop I/O here.
 State DesktopDefaults();
 // Upgrade known desktop/file collections, retaining custom collections and groups.

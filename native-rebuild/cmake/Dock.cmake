@@ -1,4 +1,5 @@
 add_library(lume-dock-runtime STATIC
+  platform/windows/dock/dock_appbar.cpp
   platform/windows/dock/dock_sources.cpp
   platform/windows/dock/dock_desktop_layer.cpp
   platform/windows/dock/dock_window.cpp

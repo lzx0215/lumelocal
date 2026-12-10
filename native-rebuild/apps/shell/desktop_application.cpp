@@ -539,6 +539,8 @@ struct DesktopApplication::State {
                 if(const auto reply=applicationSettings.HandlePage(*command,window.Handle()))Post(*reply);
             } else if(const auto rename=ui::ParseOrganizerRenamePageJson(message)) {
                 if(const auto reply=organizer.RenameFromPage(*rename)){Post(*reply);Wake();}
+            } else if(const auto organizerReply=organizer.HandleCommand(message)) {
+                Post(*organizerReply);Wake();
             } else if(const auto notificationReply=dynamicIsland.HandleNotifications(message)){
                 Post(*notificationReply);
             }

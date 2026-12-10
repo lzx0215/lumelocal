@@ -35,6 +35,7 @@ public:
     uint32_t SelectedGlassScope()const;
     std::optional<std::wstring> HandlePage(ui::PageCommand);
     std::optional<std::wstring> RenameFromPage(const ui::OrganizerRenamePageCommand&);
+    std::optional<std::wstring> HandleCommand(std::wstring_view message);
     std::wstring State()const;
     void Shutdown();
     bool Running()const;
