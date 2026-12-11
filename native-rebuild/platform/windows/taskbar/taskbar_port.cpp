@@ -1,5 +1,6 @@
 #include "platform/windows/taskbar/taskbar_port.h"
 #include "platform/windows/taskbar/taskbar_core_process.h"
+#include "platform/windows/taskbar/taskbar_background.h"
 #include "platform/windows/taskbar/taskbar_frameworks.h"
 #include "platform/windows/taskbar/taskbar_visibility.h"
 #include <windows.h>
@@ -85,10 +86,13 @@ struct WindowsTaskbarPort::Impl {
     ~Impl() {
         // A failed normal shutdown deliberately leaves the durable ownership
         // journal intact. Job close is only final process containment.
+        background.Clear();
         core.reset();
         Release();
     }
     void Release() {
+        background.Clear();
+        backgroundPending = false;
         if (ownership) { ReleaseMutex(ownership); CloseHandle(ownership); ownership = nullptr; }
     }
     Error Acquire(bool transparency, taskbar::Mode& output) {
@@ -136,12 +140,16 @@ struct WindowsTaskbarPort::Impl {
         return core->Start();
     }
     Error StopCore(bool previous) {
+        background.Clear();
+        backgroundPending = false;
         if (!paths.allowSystemEffects) return Error::SystemEffectsDisabled;
         return core->Stop(previous);
     }
     TaskbarPaths paths;
     const std::atomic_bool& cancel;
     taskbar::Mode mode = taskbar::Mode::Unknown;
+    TaskbarBackground background;
+    bool backgroundPending = false;
     Composition get = nullptr, set = nullptr;
     HANDLE ownership = nullptr;
     std::unique_ptr<TaskbarCoreProcess> core;
@@ -249,13 +257,19 @@ Error WindowsTaskbarPort::ReadClassic(std::vector<taskbar::Appearance>& output) 
     if (state.found.empty() || state.found.size() > taskbar::MaxTaskbars) return Error::Discover;
     output = std::move(state.found); return Error::None;
 }
-Error WindowsTaskbarPort::MakeTransparent(const taskbar::Appearance& target) {
+Error WindowsTaskbarPort::ApplyBackground(const taskbar::Appearance& target, taskbar::BackgroundStyle style) {
     if (!impl_->paths.allowSystemEffects) return Error::SystemEffectsDisabled;
     if (!impl_->ownership) return Error::Busy;
     if (!Current(target) || !impl_->set) return Error::ApplyAppearance;
     // ACCENT_ENABLE_TRANSPARENTGRADIENT uses the zero gradient color only with
     // flag 2; flag 0 falls back to the theme tint (same flags as TranslucentTB).
-    Accent accent{2, 2, 0, 0}; Attribute attribute{19, &accent, sizeof(accent)};
+    Accent accent{2, 2, 0, 0};
+    switch (style) {
+    case taskbar::BackgroundStyle::Transparent: break;
+    case taskbar::BackgroundStyle::Tinted: accent.color = 0x66000000; break;
+    case taskbar::BackgroundStyle::Frosted: accent = {4, 2, 0x90000000, 0}; break;
+    }
+    Attribute attribute{19, &accent, sizeof(accent)};
     return impl_->set(reinterpret_cast<HWND>(static_cast<std::uintptr_t>(target.window)), &attribute)
         ? Error::None : Error::ApplyAppearance;
 }
@@ -269,9 +283,32 @@ taskbar::RestoreResult WindowsTaskbarPort::RestoreAppearance(const taskbar::Appe
         ? taskbar::RestoreResult::Restored : taskbar::RestoreResult::Failed;
 }
 Error WindowsTaskbarPort::StartCore() { return impl_->StartCore(); }
+Error WindowsTaskbarPort::RefreshBackground(taskbar::BackgroundStyle style) {
+    impl_->backgroundPending = style != taskbar::BackgroundStyle::Transparent;
+    if (!impl_->backgroundPending || !impl_->core->Ready() ||
+        impl_->core->Transparency().effectStatus != "applied") {
+        impl_->background.Clear();
+        return Error::None;
+    }
+    std::vector<taskbar::Visibility> taskbars;
+    const auto read = ReadVisibility(taskbars);
+    if (read != Error::None || !impl_->background.Update(taskbars, style)) {
+        impl_->background.Clear();
+        return read != Error::None ? read : Error::ApplyAppearance;
+    }
+    impl_->backgroundPending = false;
+    return Error::None;
+}
 void WindowsTaskbarPort::ResetCoreFailure() { impl_->core->ResetFailure(); }
 bool WindowsTaskbarPort::CoreAlive() const { return impl_->core->Ready(); }
-taskbar::TransparencyStatus WindowsTaskbarPort::Transparency() const { return impl_->core->Transparency(); }
+taskbar::TransparencyStatus WindowsTaskbarPort::Transparency() const {
+    auto status = impl_->core->Transparency();
+    if (impl_->backgroundPending && status.effectStatus == "applied") {
+        status.effectStatus = "pending";
+        status.stage = "applying-background";
+    }
+    return status;
+}
 bool WindowsTaskbarPort::CoreReloadResolved() const { return impl_->core->ReloadResolved(); }
 Error WindowsTaskbarPort::StopCore(bool recover) { return impl_->StopCore(recover); }
 std::uintptr_t WindowsTaskbarPort::ExitSignal() const { return impl_->core->ExitSignal(); }

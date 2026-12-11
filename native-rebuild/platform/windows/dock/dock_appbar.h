@@ -27,6 +27,7 @@ public:
     bool Active() const noexcept { return active_; }
     bool Updating() const noexcept { return updating_; }
     RECT ReservedRect() const noexcept { return reserved_; }
+    RECT BackdropRect() const noexcept;
 
     static UINT ShellEdge(dock::Edge edge) noexcept;
     static RECT ClampStrip(const RECT& monitorBounds, dock::Edge edge, LONG thickness) noexcept;

@@ -4,7 +4,7 @@ export const modules = [
   {
     id: "taskbar",
     title: "任务栏美化",
-    description: "任务栏透明",
+    description: "背景样式与自动隐藏",
     toggle: true,
   },
   {
@@ -98,7 +98,7 @@ export const widgets = [
 
 const englishItems = {
   todayTodo:["Today’s tasks","Manage today’s tasks on your desktop: complete, edit or delete them."],
-  taskbar: ["Taskbar appearance", "Transparent taskbar"],
+  taskbar: ["Taskbar appearance", "Background styles and auto-hide"],
   icons: ["Icon hiding", "Double-click the desktop to hide icons"],
   minimize: ["macOS minimize animation", "Smooth window minimizing"],
   dock: ["Dock", "Launchpad and favourite apps"],

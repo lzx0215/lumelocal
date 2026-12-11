@@ -127,6 +127,30 @@ test('large organizer counts reach subscribers and finish pending requests',()=>
   }
   unsubscribe();
 });
+test('closed organizer windows are restored individually through settings',()=>{
+  const primary={id:'default',title:'桌面',enabled:true,running:false,count:3,windowHidden:true};
+  const added={id:'dbb721d8-c09c-4f6e-a97f-6c39374bc320',title:'新增',enabled:true,running:true,count:7};
+  const snapshot=message({title:added.title,count:added.count,selectedCollectionId:added.id,
+    enabled:true,running:true,collections:[primary,added]});
+  assert.equal(validHostMessage(snapshot),true);
+  for(const invalid of [{...primary,running:true},{...primary,windowHidden:'true'}])
+    assert.equal(validHostMessage({...snapshot,collections:[invalid,added]}),false);
+  const state=reduce(initialState(),{type:'host',message:snapshot});
+  const html=organizerPage(state);
+  assert.match(html,/已关闭的收纳窗口/);
+  assert.match(html,/data-organizer-show-collection="default"[^>]*>重新显示/);
+  assert.doesNotMatch(html,new RegExp(`data-organizer-show-collection="${added.id}"`));
+  for(const disabled of [{...state,organizerStatus:'saving'},{...state,organizerStatus:'unavailable'},
+    {...state,organizer:{...state.organizer,enabled:false}}])
+    assert.match(organizerPage(disabled),/data-organizer-show-collection="default"[^>]*disabled>/);
+  assert.doesNotMatch(organizerPage(initialState()),/已关闭的收纳窗口/);
+  const sent=[];
+  const bridge=createBridge({postMessage:value=>sent.push(value)});
+  assert.equal(bridge.organizer('show-collection',{collectionId:'default'}),true);
+  assert.equal(bridge.organizer('show-collection',{collectionId:'invalid'}),false);
+  assert.equal(bridge.organizer('show-collection',{collectionId:'default',extra:true}),false);
+  assert.deepEqual(sent,[{version:1,scope:'organizer',action:'show-collection',collectionId:'default'}]);
+});
 test('organizer validates selected collection data separately from the module switch',()=>{
   const primary={id:'default',title:'桌面',enabled:true,running:true,count:3};
   const files={id:'d0c00000-0000-4000-8000-000000000002',title:'文件',enabled:true,running:true,count:7};

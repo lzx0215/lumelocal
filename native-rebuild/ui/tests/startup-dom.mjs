@@ -45,7 +45,7 @@ export function installStartupBrowserApis(view) {
     assert.deepEqual(decoded, [], "an empty official catalog does not decode bundled or remote covers");
     assert.equal(view.document.querySelectorAll(".HomeHero [data-wallpaper-id], .HomeHero img").length, 0,
       "startup does not substitute a bundled wallpaper before the catalog arrives");
-    for (const page of ["home","wallpaperLocal","wallpaperOfficial","desktopBeauty"])
+    for (const page of ["wallpaperLocal","desktopBeauty"])
       assert.ok(view.document.querySelector(`.module-tab[data-view="${page}"]:not([disabled])`),
         `${page} navigation is ready before the official catalog arrives`);
     assert.equal(frames.length, 0, "render frames cannot precede resources");

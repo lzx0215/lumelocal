@@ -8,6 +8,7 @@
 #include "platform/windows/dock/dock_sources.h"
 #include "platform/windows/organizer/organizer_text.h"
 #include "platform/windows/ui_stall_trace.h"
+#include "platform/windows/widget_ui/LumeWidgetMenu.h"
 #include "platform/windows/widget_ui/desktop_level.h"
 #include "vendor/nlohmann/json.hpp"
 #include <windowsx.h>
@@ -59,6 +60,55 @@ HWND Find(const wchar_t* name, HWND owner = nullptr) {
         state.result = hwnd; return FALSE;
     }, reinterpret_cast<LPARAM>(&search));
     return search.result;
+}
+struct NativeMenuChoice { unsigned steps = 0; bool opened = false; };
+NativeMenuChoice* nativeMenuChoice = nullptr;
+void CALLBACK ChooseNativeMenuItem(HWND, UINT, UINT_PTR timer, DWORD) {
+    const HWND menu = Find(lume::window_ids::WidgetMenuClass);
+    if (!menu) return;
+    KillTimer(nullptr, timer);
+    nativeMenuChoice->opened = true;
+    PostMessageW(menu, WM_KEYDOWN, VK_HOME, 0);
+    for (unsigned i = 0; i < nativeMenuChoice->steps; ++i)
+        PostMessageW(menu, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageW(menu, WM_KEYDOWN, VK_RETURN, 0);
+}
+void NativeDockTaskMenus() {
+    using Menu = LumeWidgetMenu;
+    const HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP,
+                                       16, 16, 100, 100, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    Check(owner != nullptr, "create the native Dock menu owner on the private desktop");
+    const POINT anchor{24, 24};
+    const auto choose = [&](const auto& show, unsigned steps) {
+        NativeMenuChoice selection{steps};
+        nativeMenuChoice = &selection;
+        const auto timer = SetTimer(nullptr, 0, 20, ChooseNativeMenuItem);
+        Check(timer != 0, "start the native menu keyboard driver");
+        const auto command = show();
+        KillTimer(nullptr, timer);
+        nativeMenuChoice = nullptr;
+        Check(selection.opened && !Find(lume::window_ids::WidgetMenuClass), "open and dismiss one native menu");
+        return command;
+    };
+    const auto fixed = [&] { return Menu::ShowDock(owner, anchor, false, false, true, true); };
+    const auto floating = [&] { return Menu::ShowDock(owner, anchor, false, false, true, false); };
+    Check(choose(fixed, 3) == Menu::DockTaskManager, "fixed background offers the Task Manager command");
+    Check(choose(fixed, 4) == Menu::DockTaskbarSettings, "fixed background offers the Taskbar Settings command");
+    Check(choose(floating, 3) == 12 && choose(floating, 4) == 11,
+          "floating background keeps its existing settings and no Windows taskbar commands");
+
+    const Menu::DockItemSection sections{{L"First window", L"Second window"},
+        {L"New window", L"New private window"}, {L"Recent document", L"Recent folder"}, false};
+    const auto item = [&] {
+        return Menu::ShowDockItem(owner, anchor, true, false, false, true, false, false, true, true, true, sections);
+    };
+    Check(choose(item, 0) == Menu::DockWindowFirst && choose(item, 1) == Menu::DockWindowFirst + 1,
+          "select each open window independently");
+    Check(choose(item, 2) == Menu::DockAppTaskFirst && choose(item, 3) == Menu::DockAppTaskFirst + 1,
+          "select each application task independently");
+    Check(choose(item, 4) == Menu::DockRecentFirst && choose(item, 5) == Menu::DockRecentFirst + 1,
+          "skip the recent heading and select each recent item independently");
+    DestroyWindow(owner);
 }
 enum class Action { Cancel, Settings, UnpinAfterRefresh, DisableWhileOpen, NewCollection, Rename, Delete, PinLume, AddStart, MaterialLiquid };
 struct Drive { DockSession* session; Action action; unsigned opened = 0; HWND rootMenu = nullptr; };
@@ -902,6 +952,11 @@ void DragGhostProbe() {
 int wmain(int argc, wchar_t** argv) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if (argc > 1 && wcscmp(argv[1], L"--native-task-menus-scenario") == 0) {
+        NativeDockTaskMenus();
+        std::puts("PASS fixed Dock background commands and grouped app menu keyboard selection");
+        return 0;
+    }
     if (argc > 1 && wcscmp(argv[1], L"--toggle-latency-scenario") == 0) {
         ToggleLatencyProbe();
         std::puts("PASS isolated real Dock repeated toggle latency and first-frame icons");
@@ -919,7 +974,7 @@ int wmain(int argc, wchar_t** argv) {
         return 0;
     }
     if (argc > 1 && wcscmp(argv[1], L"--scenario") == 0) {
-        SummonEdgeScenario(); Scenario(); PopupProbe(false); DragGhostProbe();
+        NativeDockTaskMenus(); SummonEdgeScenario(); Scenario(); PopupProbe(false); DragGhostProbe();
         std::puts("PASS Dock collection lifecycle, transactional dragging, popup paging and launch, menu crash regressions and the launchpad drag pointer window");
         return 0;
     }
@@ -927,10 +982,12 @@ int wmain(int argc, wchar_t** argv) {
     HDESK desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
     Check(desktop != nullptr, "create isolated desktop");
     wchar_t executable[32768]{}; GetModuleFileNameW(nullptr, executable, 32768);
+    const bool taskMenusOnly = argc > 1 && wcscmp(argv[1], L"--native-task-menus") == 0;
     const bool diagnosticOnly = argc > 1 && wcscmp(argv[1], L"--drag-diagnostics") == 0;
     const bool toggleOnly = argc > 1 && wcscmp(argv[1], L"--toggle-latency") == 0;
     const bool animationToggleOnly = argc > 1 && wcscmp(argv[1], L"--toggle-animation-latency") == 0;
-    auto command = std::wstring(L"\"") + executable + (animationToggleOnly ? L"\" --toggle-animation-latency-scenario" :
+    auto command = std::wstring(L"\"") + executable + (taskMenusOnly ? L"\" --native-task-menus-scenario" :
+        animationToggleOnly ? L"\" --toggle-animation-latency-scenario" :
         toggleOnly ? L"\" --toggle-latency-scenario" :
         diagnosticOnly ? L"\" --drag-diagnostics-scenario" : L"\" --scenario");
     auto location = std::wstring(L"WinSta0\\") + name;

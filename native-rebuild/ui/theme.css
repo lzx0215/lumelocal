@@ -31,7 +31,7 @@
 }
 :root[data-ui-theme="light-blue"] .module-tab {
   color: #6e6e73;
-  font-size: 15px;
+  font-size: calc(15px * var(--app-font-scale, 1));
   font-weight: 600;
 }
 :root[data-ui-theme="light-blue"] .module-tab.active {
@@ -370,7 +370,7 @@
 :root[data-ui-theme="light-blue"] .settings-component-title,
 :root[data-ui-theme="light-blue"] .application-settings__content > h2 {
   color: #1d1d1f;
-  font-size: 30px;
+  font-size: calc(30px * var(--app-font-scale, 1));
   font-weight: 650;
   line-height: 1.27;
 }
@@ -378,13 +378,13 @@
 :root[data-ui-theme="light-blue"] .settings--sidebar:not(.settings--island) .setting-range-head label,
 :root[data-ui-theme="light-blue"] .application-settings__label {
   color: #1d1d1f;
-  font-size: 15px;
+  font-size: calc(15px * var(--app-font-scale, 1));
   font-weight: 500;
 }
 :root[data-ui-theme="light-blue"] .settings-group__head h2,
 :root[data-ui-theme="light-blue"] .island-appearance__head h2 {
   color: #6e6e73;
-  font-size: 13px;
+  font-size: calc(13px * var(--app-font-scale, 1));
   font-weight: 650;
 }
 :root[data-ui-theme="light-blue"] .settings--sidebar .settings-body .setting-select-trigger,
@@ -504,7 +504,7 @@
   color: #1d1d1f;
   background: #e8e8ed;
   box-shadow: none;
-  font-size: 13px;
+  font-size: calc(13px * var(--app-font-scale, 1));
   font-weight: 600;
 }
 :root[data-ui-theme="light-blue"] .wallpaper-page-button:hover:not(:disabled) {
@@ -1124,6 +1124,42 @@
 }
 :root[data-ui-theme="light-blue"] .application-settings__support-help {
   color: var(--ui-text);
+}
+:root[data-ui-theme="light-blue"] .application-settings :is(.setting-range-head label, .setting-range output) {
+  color: var(--ui-text);
+}
+:root[data-ui-theme="light-blue"] .application-settings :is(.setting-range-entry, .setting-range-scale) {
+  color: var(--ui-muted);
+}
+
+:root[data-ui-theme="light-blue"] :is(.organizer-rule-card, .organizer-rule-editor, .organizer-picker-panel) {
+  border-color: var(--ui-line);
+  background: var(--ui-surface-alt);
+}
+:root[data-ui-theme="light-blue"] :is(.organizer-rule-name, .organizer-input, .organizer-native-select, .organizer-field > label, .organizer-field-label) {
+  color: var(--ui-text);
+}
+:root[data-ui-theme="light-blue"] :is(.organizer-rule-meta, .organizer-empty-note, .organizer-section-note) {
+  color: var(--ui-muted);
+}
+:root[data-ui-theme="light-blue"] :is(.organizer-input, .organizer-native-select, .organizer-preset-chip, .organizer-preset-toggle, .organizer-btn:not(.organizer-btn--primary)) {
+  border-color: var(--ui-line);
+  background: var(--ui-control);
+  color: var(--ui-text);
+}
+:root[data-ui-theme="light-blue"] :is(.organizer-preset-chip, .organizer-preset-toggle, .organizer-btn:not(.organizer-btn--primary)):hover:not(:disabled) {
+  background: var(--ui-hover);
+}
+:root[data-ui-theme="light-blue"] :is(.organizer-badge, .organizer-preset-toggle.is-selected) {
+  background: var(--ui-accent-soft);
+  color: #0050a4;
+}
+:root[data-ui-theme="light-blue"] .organizer-badge--muted {
+  background: var(--ui-control);
+  color: var(--ui-muted);
+}
+:root[data-ui-theme="light-blue"] :is(.organizer-btn.organizer-btn--danger, .organizer-form-error) {
+  color: #b42332;
 }
 
 /* The shared app clip owns the window corners in both themes. */

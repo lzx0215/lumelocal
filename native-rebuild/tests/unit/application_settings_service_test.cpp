@@ -488,7 +488,7 @@ int main(int argc, char** argv) {
           rollback.service.State().preferences.autostart,
           "failed registry rollback reports the actual remaining registration, not the desired old value");
     Fixture protectedStorage;
-    protectedStorage.file.value = {ReadStatus::Loaded, R"({"version":7})"};
+    protectedStorage.file.value = {ReadStatus::Loaded, R"({"version":8})"};
     Check(!protectedStorage.service.Load(), "corrupt preferences are rejected");
     Check(!protectedStorage.service.SetLanguage("en") && protectedStorage.file.writes == 0 &&
           protectedStorage.service.State().error == "preferences-version", "update state cannot erase storage protection");
@@ -516,7 +516,8 @@ int main(int argc, char** argv) {
 
     const auto jsonText = SerializeSnapshot(startup.service.State());
     const auto json = nlohmann::json::parse(jsonText);
-    Check(json.size() == 13 && json.at("gamePrograms").is_array() && json.at("uiTheme") == "dark-violet" &&
+    Check(json.size() == 14 && json.at("gamePrograms").is_array() && json.at("uiTheme") == "dark-violet" &&
+          json.at("fontScale") == 100 &&
           json.at("version") == 1 && json.at("type") == "app-settings-state" &&
           json.at("revision").is_number_unsigned() &&
           json.at("dataDirectory").is_string() && json.at("wallpaperDirectory").is_string(),
@@ -532,6 +533,7 @@ int main(int argc, char** argv) {
     auto withUpdate = legacy;
     withUpdate["version"] = 5;
     withUpdate["updateReminders"] = false;
+    withUpdate.erase("fontScale");
     const auto reopened = DecodePreferences(withUpdate.dump());
     Check(reopened.error.empty() && reopened.preferences.language == "zh-TW" &&
           reopened.preferences.wallpaperDirectory == "D:/Wallpapers" &&
@@ -564,6 +566,28 @@ int main(int argc, char** argv) {
     scale.file.fail=false;
     Check(scale.service.SetInterfaceScale(75)&&DecodePreferences(scale.file.value.bytes).preferences.interfaceScale==75,
           "interface scale can restore the exact current layout");
+    auto previousVersion = legacy;
+    previousVersion["version"] = 6;
+    previousVersion.erase("fontScale");
+    const auto decodedPrevious = DecodePreferences(previousVersion.dump());
+    Check(decodedPrevious.error.empty() && decodedPrevious.preferences.fontScale == 100 &&
+          decodedPrevious.preferences.uiTheme == "light-blue", "version 6 keeps its theme and defaults font scale");
+    Check(scale.service.SetFontScale(130) && DecodePreferences(scale.file.value.bytes).preferences.fontScale == 130 &&
+          scale.service.State().preferences.interfaceScale == 75 && scale.service.State().preferences.uiTheme == "light-blue",
+          "font scale persists independently of window scale and theme");
+    const auto fontBytes = scale.file.value.bytes;
+    const auto fontWrites = scale.file.writes;
+    Check(!scale.service.SetFontScale(131) && scale.file.writes == fontWrites &&
+          scale.service.State().error == "font-scale-invalid", "invalid font scale fails before writing");
+    scale.file.fail = true;
+    Check(!scale.service.SetFontScale(90) && scale.service.State().preferences.fontScale == 130 &&
+          scale.file.value.bytes == fontBytes, "failed font scale save retains the last confirmed value");
+    scale.file.fail = false;
+    for (const auto* invalid : {"89", "131", "100.5", "true", "\"100\"", "null", "18446744073709551615"}) {
+        auto invalidFont = legacy;
+        invalidFont["fontScale"] = nlohmann::json::parse(invalid);
+        Check(!DecodePreferences(invalidFont.dump()).error.empty(), "persisted font scale is a bounded integer");
+    }
     for(const auto* invalid:{"49","76","62.5","true","\"60\"","null","18446744073709551615"}) {
         const auto bytes=std::string(R"({"version":4,"language":"en","balancedMode":true,"autostart":false,"wallpaperDirectory":"","interfaceScale":)")+invalid+R"(,"uiTheme":"dark-violet"})";
         Check(!DecodePreferences(bytes).error.empty(),"persisted scale is a bounded integer");

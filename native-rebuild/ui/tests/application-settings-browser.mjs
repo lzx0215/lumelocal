@@ -333,22 +333,22 @@ try {
       scheme:getComputedStyle(document.documentElement).colorScheme,
       page:getComputedStyle(document.querySelector('#app')).backgroundColor,
     }));
-    assert.deepEqual(firstPaint,{theme:'dark-violet',declaredScheme:'dark',scheme:'dark',page:'rgb(18, 18, 18)'});
+    assert.deepEqual(firstPaint,{theme:'dark-violet',declaredScheme:'dark light',scheme:'dark',page:'rgb(18, 18, 18)'});
   } finally {releaseEntry();}
   await fixedTheme.waitForFunction(()=>document.documentElement.lang==='zh-TW');
   await fixedTheme.locator('[data-titlebar-settings]').click();
   assert.equal(await fixedTheme.locator('[data-settings-heading]').textContent(),'通用');
   assert.equal(await fixedTheme.locator('[data-settings-text="language"]').textContent(),'語言');
-  assert.equal(await fixedTheme.locator('[data-setting="uiTheme"], [data-settings-text="uiTheme"]').count(),0);
+  assert.equal(await fixedTheme.locator('[data-setting-theme]').count(),2);
+  assert.equal(await fixedTheme.locator('[data-setting-theme="light-blue"]').getAttribute('aria-pressed'),'true');
   await fixedTheme.evaluate(()=>harness.settingsSnapshot({uiTheme:'light-blue',balancedMode:false}));
   assert.equal(await fixedTheme.locator('[data-setting="balancedMode"]').isChecked(),false);
   assert.deepEqual(await fixedTheme.evaluate(()=>({
     theme:document.documentElement.dataset.uiTheme,
     scheme:getComputedStyle(document.documentElement).colorScheme,
-    accent:getComputedStyle(document.documentElement).getPropertyValue('--beauty-accent').trim(),
     themeCommands:harness.commands.filter(command=>command?.action==='uiTheme').length,
-  })),{theme:'dark-violet',scheme:'dark',accent:'#5b7bea',themeCommands:0});
-  await fixedTheme.screenshot({path:path.join(output,'1280-zh-TW-ink-night.png')});
+  })),{theme:'light-blue',scheme:'light',themeCommands:0});
+  await fixedTheme.screenshot({path:path.join(output,'1280-zh-TW-light.png')});
   await fixedTheme.close();
   const scalePage=await browser.newPage({viewport:{width:1536,height:864}});
   scalePage.on('pageerror',e=>errors.push(e.message));

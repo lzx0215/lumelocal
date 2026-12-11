@@ -34,6 +34,7 @@ public:
     bool fullyHidden = false, failHide = false;
     std::vector<Visibility> visibility;
     Mode mode = Mode::Classic;
+    BackgroundStyle appliedStyle = BackgroundStyle::Transparent;
     Error acquireError = Error::None, transparencyAcquireError = Error::None;
     std::vector<Appearance> windows{{10, 20, 30, 3, 4, 5, 6}, {11, 20, 30, 1, 8, 9, 10}};
     Error Acquire(bool transparency, Mode& out) override {
@@ -64,13 +65,14 @@ public:
         fullyHidden = false; return RestoreResult::Restored;
     }
     Error ReadClassic(std::vector<Appearance>& out) override { ++touches; out = windows; return Error::None; }
-    Error MakeTransparent(const Appearance& a) override {
+    Error ApplyBackground(const Appearance& a, BackgroundStyle style) override {
         Record before; Check(files && Decode(files->data.at("taskbar.json"), before),
                              "read journal before transparency");
         bool found = false;
         for (const auto& original : before.appearances) if (SameTarget(original, a)) found = true;
         Check(found, "all original taskbar properties are durable before transparency");
         ++touches;
+        appliedStyle = style;
         for (auto& w : windows) if (SameTarget(w, a)) { w.accent = 2; w.color = 0; }
         return Error::None;
     }
@@ -82,8 +84,10 @@ public:
     Error StartCore() override {
         Record before; Check(files && Decode(files->data.at("taskbar.json"), before) && before.ownsCore,
                              "durable core recovery precedes launch");
-        ++starts; ++touches; if (failStart) return Error::CoreStart; core = true; return Error::None;
+        ++starts; ++touches; if (failStart) return Error::CoreStart;
+        core = true; return Error::None;
     }
+    Error RefreshBackground(BackgroundStyle style) override { appliedStyle = style; return Error::None; }
     void ResetCoreFailure() override { ++resetFailures; }
     bool CoreAlive() const override { return core; }
     Error StopCore(bool previous) override {
@@ -193,6 +197,11 @@ int main() {
         Check(c.Apply(p) && win11.starts == 1 && c.Snapshot().running, "Windows 11 starts dedicated native core");
         win11.core = false;
         Check(c.Tick() && win11.starts == 2, "unexpected core exit triggers recovery and restart");
+        const auto stopsBeforeSwitch = win11.stops;
+        p.backgroundStyle = BackgroundStyle::Frosted;
+        Check(c.Apply(p) && win11.starts == 2 && win11.stops == stopsBeforeSwitch &&
+              win11.appliedStyle == BackgroundStyle::Frosted && c.Journal().ownsCore,
+              "switching backgrounds retains the Windows 11 core and its recovery record");
         p.transparentTaskbar = false;
         Check(c.Apply(p) && !win11.core && win11.autoHide, "disable transparency keeps requested auto-hide");
         Check(c.Shutdown() && !win11.autoHide && c.Snapshot().preferences.enabled,
@@ -253,6 +262,24 @@ int main() {
         restored.SetAutoHideDemand(true);
         Check(restored.Tick() && restored.Shutdown() && classic.autoHide,
               "shutdown keeps a taskbar the user had already auto-hidden");
+    }
+    {
+        Files demandFiles; RecordStore demandStore(demandFiles);
+        Port demandPort; demandPort.files = &demandFiles; demandPort.mode = Mode::Windows11X64;
+        Controller c(demandStore, "taskbar.json", demandPort);
+        c.SetAutoHideDemand(true);
+        Check(c.Tick() && demandPort.autoHide, "Dock hides the initially visible taskbar");
+        const int hideWrites = demandPort.writes;
+        demandPort.autoHide = false; // The user changed Windows while Dock still requests hiding.
+        Preferences background; background.enabled = true;
+        Check(c.Apply(background) && demandPort.core && !demandPort.autoHide && demandPort.writes == hideWrites &&
+              !c.Snapshot().effectiveAutoHide, "enabling only the background honors the external visibility change");
+        background.enabled = false; background.transparentTaskbar = false;
+        Check(c.Apply(background) && !demandPort.core && !demandPort.autoHide && demandPort.writes == hideWrites &&
+              !c.Snapshot().effectiveAutoHide, "disabling only the background preserves yielded visibility");
+        c.SetAutoHideDemand(false);
+        Check(c.Tick() && c.Shutdown() && !demandPort.autoHide && demandPort.writes == hideWrites,
+              "withdrawn Dock demand does not overwrite the new Windows setting");
     }
     {
         // Transparency payload or access errors must not discard hiding edits.

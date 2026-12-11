@@ -27,15 +27,16 @@ export function card(item, state, isWidget = false) {
   const display=localizedItem(item);
   const supported = ["clock","calendar","performance","pomodoro","countdown","moments","spectrum","almanac","todayTodo","weather","organizer","icons","taskbar","minimize","radial","dock","dynamicIsland","music","notes"].includes(item.id);
   const preferences = item.id==='music'?state.musicDesktop:item.id==='notes'?state.notes:item.id==='taskbar'?taskbarDisplayedPreferences(state):state[item.id];
-  const enabled = item.id==='organizer'?organizerDisplayedEnabled(state):supported && !!preferences?.enabled;
+  const enabled = item.id==='taskbar'?preferences.transparentTaskbar:item.id==='organizer'?organizerDisplayedEnabled(state):supported && !!preferences?.enabled;
   const status = item.id === "clock" ? state.status : state[`${item.id}Status`];
   const pending = item.id==='music'||item.id==='notes'?!!preferences?.pending:
     status === "saving" || (["taskbar","minimize","radial","dock","dynamicIsland"].includes(item.id) && status === "loading");
   const action = item.id === "clock" ? "toggle" : supported ? `${item.id}-toggle` : "unsupported";
   const busyLabel=item.id==='organizer'?`<span class="organizer-pending" data-organizer-pending role="status" ${pending?'':'hidden'}>${pending?h(organizerStatus(state)):''}</span>`:'';
-  const control=toggle(enabled, display.title, action, supported ? pending : true);
-  const organizerControl=item.id==='organizer'?control.replace('<button ',`<button aria-busy="${pending}" title="${pending?h(organizerStatus(state)):''}" `):control;
-  return `<article class="Card" aria-label="${h(display.title)}${isWidget ? t("组件"," widget") : t("模块"," module")}${t("卡片"," card")}"><button class="OpenButton" data-open="${item.id}" aria-label="${h(t(`打开${display.title}设置`,`Open ${display.title} settings`))}"><h3 class="Title">${h(display.title)}</h3><p class="Description">${h(display.description)}</p></button>${isWidget || item.toggle ? `<div class="Toggle">${busyLabel}${organizerControl}</div>` : ""}</article>`;
+  const control=toggle(enabled,item.id==='taskbar'?t('自定义任务栏背景','Customize taskbar background'):display.title,action,supported ? pending : true);
+  const cardControl=item.id==='organizer'?control.replace('<button ',`<button aria-busy="${pending}" title="${pending?h(organizerStatus(state)):''}" `):
+    item.id==='taskbar'?`<label class="taskbar-background-shortcut"><span>${t('背景','Background')}</span>${control}</label>`:control;
+  return `<article class="Card" aria-label="${h(display.title)}${isWidget ? t("组件"," widget") : t("模块"," module")}${t("卡片"," card")}"><button class="OpenButton" data-open="${item.id}" aria-label="${h(t(`打开${display.title}设置`,`Open ${display.title} settings`))}"><h3 class="Title">${h(display.title)}</h3><p class="Description">${h(display.description)}</p></button>${isWidget || item.toggle ? `<div class="Toggle">${busyLabel}${cardControl}</div>` : ""}</article>`;
 }
 export function catalog(state, isWidgets) {
   return `<div class="ExperienceRoot${isWidgets ? " widget-catalog" : ""}">${isWidgets ? "" : toolbar("desktopBeauty")}<div class="MarketShell"><section class="DesktopBeautyLayout">${isWidgets ? `<div class="list-back">${back(t("返回桌面美化","Back to desktop styles"))}</div>` : ""}<div class="CardGrid" role="region" aria-label="${isWidgets ? t("组件列表","Widgets") : t("桌面美化模块","Desktop styles")}">${(isWidgets ? widgets : modules).filter(item=>!item.hidden).map((item) => card(item, state, isWidgets)).join("")}</div></section></div></div>`;

@@ -99,7 +99,7 @@
   outline: 0;
   color: rgba(255, 255, 255, 0.94);
   background: transparent;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--app-font-scale, 1));
   font-weight: 650;
   line-height: 42px;
   text-align: left;
@@ -264,9 +264,9 @@
 }
 .HoverTitle {
   max-width: 100%;
-  max-height: calc(14px * 1.32 * 2);
+  max-height: 2.64em;
   color: #fff;
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   line-height: 1.32;
   font-weight: 850;
   text-align: center;
@@ -293,7 +293,7 @@
   border-top: 1px solid rgba(255, 255, 255, 0.1);
   color: rgba(255, 255, 255, 0.82);
   background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.12));
-  font-size: 11px;
+  font-size: calc(11px * var(--app-font-scale, 1));
   font-weight: 760;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
 
@@ -303,7 +303,7 @@
 
   &[data-wallpaper-stats]::after {
     content: attr(data-wallpaper-stats);
-    font-size: 11px;
+    font-size: calc(11px * var(--app-font-scale, 1));
   }
 }
 .HomeHoverOverlay {
@@ -333,9 +333,9 @@
   }
 
   .HoverTitle {
-    max-height: calc(42px * 1.12 * 2);
+    max-height: 2.24em;
     color: #fff;
-    font-size: 42px;
+    font-size: calc(42px * var(--app-font-scale, 1));
     line-height: 1.12;
     text-align: left;
   }
@@ -350,7 +350,7 @@
     padding-top: 0;
     border-top: 0;
     background: transparent;
-    font-size: 13px;
+    font-size: calc(13px * var(--app-font-scale, 1));
   }
 
   .HomeHero:hover &,
@@ -388,7 +388,7 @@
     rgba(0, 0, 0, 0.46) 48%,
     rgba(0, 0, 0, 0.78)
   );
-  font-size: 13px;
+  font-size: calc(13px * var(--app-font-scale, 1));
   font-weight: 800;
   line-height: 1.28;
   color: rgba(255, 255, 255, 0.94);
@@ -404,7 +404,7 @@
   left: 14px;
   right: 14px;
   bottom: 10px;
-  font-size: 11px;
+  font-size: calc(11px * var(--app-font-scale, 1));
   color: rgba(255, 255, 255, 0.5);
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
   pointer-events: none;
@@ -515,7 +515,7 @@
   margin: 0;
   flex-shrink: 0;
   max-width: 100%;
-  font-size: 16px;
+  font-size: calc(16px * var(--app-font-scale, 1));
   line-height: 1.45;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.92);
@@ -526,7 +526,7 @@
   margin: 0;
   flex-shrink: 0;
   max-width: 100%;
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   line-height: 1.6;
   color: rgba(255, 255, 255, 0.7);
   text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);

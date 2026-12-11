@@ -10,17 +10,24 @@ namespace {
 using namespace lume;
 bool passed=true;
 void Check(bool ok,const char* reason){if(!ok){passed=false;std::cerr<<"FAIL: "<<reason<<'\n';}}
-HWND OrganizerWindow(){
-    HWND result=nullptr;EnumThreadWindows(GetCurrentThreadId(),[](HWND hwnd,LPARAM data)->BOOL{
+HWND OrganizerWindow(HWND skip=nullptr){
+    struct Search { HWND skip;HWND result=nullptr;LONG width=0; } search{skip};
+    EnumThreadWindows(GetCurrentThreadId(),[](HWND hwnd,LPARAM data)->BOOL{
+        auto& search=*reinterpret_cast<Search*>(data);
+        if(hwnd==search.skip)return TRUE;
         wchar_t title[80]{};GetWindowTextW(hwnd,title,80);
-        if (std::wstring(title) == L"Lume 图标收纳") {
-            *reinterpret_cast<HWND*>(data) = hwnd;
+        RECT bounds{};
+        if(std::wstring(title)==L"Lume 图标收纳"&&GetWindowRect(hwnd,&bounds)){
+            const auto width=bounds.right-bounds.left;
+            if(!search.result||width<search.width){search.result=hwnd;search.width=width;}
         }
         return TRUE;
-    },reinterpret_cast<LPARAM>(&result));return result;
+    },reinterpret_cast<LPARAM>(&search));return search.result;
 }
 struct Probe {
-    shell::DesktopApplication* app=nullptr;int stage=0,ready=0,expectedReady=2;bool enabled=false,material=false,scaled=false;HWND widget=nullptr;ULONGLONG deadline=0,closedAt=0;
+    shell::DesktopApplication* app=nullptr;int stage=0,ready=0,expectedReady=2;
+    bool enabled=false,material=false,scaled=false;HWND widget=nullptr,neighbor=nullptr;
+    bool testIndependentWindow=false;ULONGLONG deadline=0,closedAt=0;
     void Message(const std::wstring& text){
         if(text.find(L"\"type\":\"organizer-state\"")==std::wstring::npos)return;
         enabled=text.find(L"\"enabled\":true")!=std::wstring::npos;
@@ -36,7 +43,18 @@ struct Probe {
         }else if(stage==1&&!app->ManagerHandle()&&GetTickCount64()-closedAt>800){
             Check(IsWindow(widget),"organizer remains alive after manager close");
             if(ready<expectedReady){enabled=material=false;stage=0;app->Open(shell::ManagerPage::Organizer);}
-            else {stage=2;SendMessageW(widget,WM_CLOSE,0,0);Check(!IsWindow(widget),"organizer native close releases window");}
+            else {
+                if(testIndependentWindow){
+                    neighbor=OrganizerWindow(widget);
+                    Check(neighbor&&IsWindow(neighbor),"independent New Entries fixture has its own window");
+                }
+                stage=2;closedAt=GetTickCount64();SendMessageW(widget,WM_CLOSE,0,0);
+                Check(!IsWindow(widget),"organizer native close releases window");
+            }
+        }else if(stage==2&&testIndependentWindow&&GetTickCount64()-closedAt>500){
+            Check(!app->ManagerHandle()&&neighbor&&IsWindow(neighbor)&&OrganizerWindow()==neighbor,
+                "the same independent window keeps the desktop app alive after closing Desktop");
+            stage=3;SendMessageW(neighbor,WM_CLOSE,0,0);
         }
     }
 };
@@ -158,9 +176,14 @@ int main(int argc,char** argv){
         auto fixture=organizer::Defaults();fixture.collections[0].enabled=true;
         fixture.collections[0].bounds=organizer::Bounds{80,80,120,569};
         fixture.collections[0].mode=organizer::Mode::Collapsed;
+        const std::string inboxId="00000000-0000-4000-8000-000000000505";
+        Check(organizer::CreateCollection(fixture,inboxId,organizer::NewEntriesTitle,
+            organizer::Bounds{360,80,260,400})==organizer::Change::Changed,"create the New Entries fixture");
+        fixture.newEntries.collection=inboxId;fixture.newEntries.seeded=true;
+        organizer::Find(fixture,inboxId)->transparent=true;
         Check(fixtureStore.Save(options.organizerPreferencesPath,fixture),"narrow enabled organizer fixture saved");
     }
-    Probe state;state.expectedReady=narrow?1:2;
+    Probe state;state.expectedReady=narrow?1:2;state.testIndependentWindow=narrow;
     options.verification=true;options.onMessage=[&](const auto& message){state.Message(message);};
     options.readyScript=LR"JS((()=>{
       let enabling=false,material=false,opened=false,cycle=window.organizerNarrowVerification?0:3;
@@ -190,15 +213,21 @@ int main(int argc,char** argv){
     state.app=&app;state.deadline=GetTickCount64()+30000;probe=&state;
     const auto timer=SetTimer(nullptr,0,40,Tick);Check(timer!=0,"organizer timer");
     const int result=app.Run();KillTimer(nullptr,timer);probe=nullptr;
-    Check(result==0&&state.ready==state.expectedReady&&state.stage==2,"organizer manager and widget lifecycles");
+    Check(result==0&&state.ready==state.expectedReady&&state.stage==(narrow?3:2),"organizer manager and widget lifecycles");
     Check(!OrganizerWindow()&&!app.ManagerHandle(),"organizer all windows released");
     platform::windows::LocalSettingsFileStore files;organizer::Store store(files,[](std::string_view text){return std::string(text);});
     const auto saved=store.Load((root/L"organizer.json").u8string());
-    Check(saved.state==organizer::LoadState::Loaded&&saved.value.collections[0].enabled==false&&!saved.value.collections[0].frosted,
-        "organizer native close persisted disabled and material");
+    Check(saved.state==organizer::LoadState::Loaded&&saved.value.collections[0].enabled&&
+        saved.value.collections[0].windowHidden&&!saved.value.collections[0].frosted,
+        "organizer native close persisted window visibility and material with the module enabled");
     Check(saved.value.collections[0].iconScale==73&&saved.value.collections[0].mode==
         (narrow?organizer::Mode::Collapsed:organizer::Mode::Expanded),"real slider saves icon size without changing the persisted folding mode");
     if(narrow)Check(saved.value.collections[0].bounds&&saved.value.collections[0].bounds->width==120,
         "narrow state roundtrip preserves the user's one-column width");
+    if(narrow){
+        const auto* inbox=organizer::Find(saved.value,saved.value.newEntries.collection);
+        Check(inbox&&inbox->title==organizer::NewEntriesTitle&&inbox->windowHidden,
+            "closing New Entries persists its own visibility");
+    }
     return passed?0:1;
 }

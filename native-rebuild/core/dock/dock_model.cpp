@@ -146,6 +146,8 @@ bool ValidPositionMode(int value) { return value >= PositionCenter && value <= P
 bool ValidPositionOffset(int value) { return value >= MinPositionOffset && value <= MaxPositionOffset; }
 bool ValidBottomOffset(int value) { return value >= MinBottomOffset && value <= MaxBottomOffset; }
 bool ValidIconSpacing(int value) { return value >= MinIconSpacing && value <= MaxIconSpacing; }
+bool ValidControlIconScale(int value) { return value >= MinControlIconScale && value <= MaxControlIconScale; }
+bool ValidControlIconSpacing(int value) { return value >= MinControlIconSpacing && value <= MaxControlIconSpacing; }
 bool ValidSummonShortcut(unsigned code) noexcept {
     if (code == 0) return true;
     if (code > 4095) return false;
@@ -178,6 +180,7 @@ bool Valid(const Preferences& value, const TextKey& pathKey) {
            ValidSummonShortcut(value.summonShortcutCode)&&
            ValidEdge(value.edge) && ValidPosition(value.position) && ValidPositionMode(value.positionMode) && ValidPositionOffset(value.positionOffset) &&
            ValidBottomOffset(value.bottomOffset) && ValidIconSpacing(value.iconSpacing) &&
+           ValidControlIconScale(value.controlIconScale) && ValidControlIconSpacing(value.controlIconSpacing) &&
            ValidLumePosition(value.lumePosition, value.pinned.size()) &&
            ValidPaths(value.pinned, MaxPinned, pathKey) && ValidPaths(value.added, MaxAdded, pathKey) &&
            ValidPaths(value.removed, MaxOrder, pathKey) &&
@@ -202,6 +205,7 @@ bool Encode(const Preferences& value, std::string& output) {
                          {"position", value.position}, {"positionMode", value.positionMode}, {"positionOffset", value.positionOffset},
                          {"edge", static_cast<int>(value.edge)}, {"showStartMenu", value.showStartMenu}, {"launchpadEnabled", value.launchpadEnabled},
                          {"bottomOffset", value.bottomOffset}, {"iconSpacing", value.iconSpacing},
+                         {"controlIconScale", value.controlIconScale}, {"controlIconSpacing", value.controlIconSpacing},
                          {"lumeVisible", value.lumeVisible}, {"lumePosition", value.lumePosition},
                          {"pinned", value.pinned}, {"added", value.added}, {"order", value.order},
                          {"collections", collections}, {"dockCollections", value.dockCollections}};
@@ -237,7 +241,8 @@ bool Decode(const std::string& input, Preferences& output, const TextKey& pathKe
         optional += json.contains("edge") ? 1 : 0;
         optional += json.contains("summonMode") ? 1 : 0;
         for (const auto* key : {"transparent", "reflection", "systemTray", "controlCenter", "showRunning", "runningPreview", "animation", "animateRestore", "animateLaunch", "animateClose", "launchpadEnabled", "summonEnabled", "fixed", "summonShortcutCode", "iconScale", "position", "positionMode", "positionOffset", "bottomOffset", "iconSpacing","launchpadScale","launchpadIconScale",
-                                "screen", "lumeVisible", "lumePosition", "reflectionRatio", "reflectionTransparency"})
+                                "screen", "lumeVisible", "lumePosition", "reflectionRatio", "reflectionTransparency",
+                                "controlIconScale", "controlIconSpacing"})
             optional += json.contains(key) ? 1 : 0;
         if (json.size() != 5u + optional || !json.contains("version") || json.at("version") != 1 ||
             !json.at("enabled").is_boolean() || !json.at("frosted").is_boolean()) return false;
@@ -297,13 +302,17 @@ bool Decode(const std::string& input, Preferences& output, const TextKey& pathKe
             if (!json.at("iconScale").is_number_integer()||json.at("iconScale")<50||json.at("iconScale")>140) return false;
             value.iconScale = std::min(120,json.at("iconScale").get<int>());
         }
+        // Older layouts scaled the controls together with the app icons.
+        value.controlIconScale = value.iconScale;
         for (const auto& field : {std::pair{"position", &value.position},
                                   std::pair{"reflectionRatio", &value.reflectionRatio},
                                   std::pair{"reflectionTransparency", &value.reflectionTransparency},
                                   std::pair{"launchpadScale", &value.launchpadScale},
                                   std::pair{"launchpadIconScale", &value.launchpadIconScale},
                                   std::pair{"bottomOffset", &value.bottomOffset},
-                                  std::pair{"iconSpacing", &value.iconSpacing}}) {
+                                  std::pair{"iconSpacing", &value.iconSpacing},
+                                  std::pair{"controlIconScale", &value.controlIconScale},
+                                  std::pair{"controlIconSpacing", &value.controlIconSpacing}}) {
             if (!json.contains(field.first)) continue;
             if (!json.at(field.first).is_number_integer()) return false;
             if(json.at(field.first)<0||json.at(field.first)>10000)return false;

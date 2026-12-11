@@ -16,14 +16,24 @@ public:
     // Radial popup has no draggable position; command 13 opens shortcut settings.
 	static UINT ShowRadial(HWND owner, POINT position, bool frosted, bool none = false);
 	struct Action { std::wstring label; UINT command=0; bool enabled=true; };
-    static constexpr UINT OrganizerRemoveIcon=13, OrganizerDeleteIcon=14, OrganizerMoveNew=15, OrganizerDetachTab=16, OrganizerMoveFirst=200, OrganizerMaterialNone=93;
+    static constexpr UINT OrganizerRemoveIcon=13, OrganizerDeleteIcon=14, OrganizerMoveNew=15, OrganizerDetachTab=16,
+                          OrganizerDeleteCollection=17, OrganizerMoveFirst=200, OrganizerMaterialNone=93;
     static UINT ShowOrganizer(HWND, POINT, bool collapsed, bool list, bool frosted, bool locked,
                               bool canDelete = false, bool canRemove = false, bool none = false,
-                              const std::vector<Action>& moveTargets = {}, bool canDetach = false);
+                              const std::vector<Action>& moveTargets = {}, bool canDetach = false,
+                              bool canDeleteCollection = false);
     // 50 edit, 51 delete, 52 new task, 53 new checklist; other widget commands unchanged.
     static UINT ShowTodayTodo(HWND, POINT, bool item, bool writable, bool canCreate, bool frosted, bool locked, bool solid = false, bool none = false);
     static UINT ShowNotes(HWND owner, POINT position, bool frosted, bool locked);
     enum DockSystemCommand : UINT { AddStartMenu = 60, AddThisPC, AddRecycleBin, AddControlPanel, AddNetwork, AddUserFolder };
+    static constexpr UINT DockTaskManager = 66, DockTaskbarSettings = 67;
+    static constexpr UINT DockWindowFirst = 0x2000, DockAppTaskFirst = 0x4000, DockRecentFirst = 0x6000,
+                          DockEntryCount = 0x2000;
+    // Dynamic rows return the corresponding first command plus the row's index in its vector.
+    struct DockItemSection {
+        std::vector<std::wstring> windows, appTasks, recent;
+        bool closeAll;
+    };
     // Material submenu adds "无材质" (command 7) for a Dock without glass.
     static UINT ShowDock(HWND owner, POINT position, bool frosted, bool none = false, bool startPinned = true,
                          bool fixed = false);
@@ -32,7 +42,8 @@ public:
     // Dock or launchpad item: 20 pin, 21 unpin, 22 open location, 23 remove from launchpad.
     static UINT ShowDockItem(HWND owner, POINT position, bool pinned, bool removable,
                              bool inCollection = false, bool dockActions = false, bool frosted = false, bool none = false,
-                             bool runningItem = false, bool startPinned = true, bool fixed = false);
+                             bool runningItem = false, bool startPinned = true, bool fixed = false,
+                             const DockItemSection& section = {});
     // Launchpad add button: a single "add files" entry plus "new collection",
     // followed by a small file/folder choice for the add entry.
     static UINT ShowLaunchpadAdd(HWND owner, POINT position);

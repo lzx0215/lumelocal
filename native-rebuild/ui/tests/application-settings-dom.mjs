@@ -56,8 +56,9 @@ try {
   assert.equal(balanced.checked,false);
   assert.equal(find('[data-setting="language"]').closest('.application-settings__field').nextElementSibling
     .querySelector('[data-setting="autostart"]')!==null,true,'开机启动紧接语言设置');
-  assert.equal(host.querySelector('[data-setting="uiTheme"], [data-settings-text="uiTheme"]'),null);
+  assert.equal(host.querySelectorAll('[data-setting-theme]').length,2);
   assert.equal(controller.handleMessage(snapshot(9,{uiTheme:'light-blue',balancedMode:false})),true);
+  assert.equal(find('[data-setting-theme="light-blue"]').getAttribute('aria-pressed'),'true');
   assert.equal(balanced.checked,false,'已保存云白的用户继续读取其他通用设置');
   assert.equal(host.querySelector('[data-support-note]'),null,'problem feedback keeps actions but removes the optional note field');
   const autostart=change('[data-setting="autostart"]',true);

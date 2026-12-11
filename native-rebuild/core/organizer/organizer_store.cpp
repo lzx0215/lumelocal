@@ -110,6 +110,7 @@ bool Encode(const State& state,std::string& output){
                 row["desktopRole"]=collection.desktopRole==DesktopRole::Applications?"applications":"files";
             if(!collection.dismissed.empty())row["dismissed"]=collection.dismissed;
             if(collection.glassSlot)row["glassSlot"]=collection.glassSlot;
+            if(collection.windowHidden)row["windowHidden"]=true;
             collections.push_back(std::move(row));
         }
         Json document{{"version",2},{"collections",std::move(collections)}};
@@ -188,7 +189,7 @@ bool Decode(std::string_view text,State& output,const TextKey& pathKey){
         }
         for(const auto& input:rows){
             if(!HasKeys(input,{"id","version","title","bounds","enabled","mode","layout","items"},
-                    {"locked","frosted","transparent","parent","active","iconScale","iconSpacing","showNames","accent","desktopRole","dismissed","glassSlot"})||
+                    {"locked","frosted","transparent","parent","active","iconScale","iconSpacing","showNames","accent","desktopRole","dismissed","glassSlot","windowHidden"})||
                 input.contains("locked")!=input.contains("frosted")||
                 !input.at("id").is_string()||!input.at("title").is_string()||
                 !input.at("enabled").is_boolean()||!input.at("items").is_array()||
@@ -197,6 +198,8 @@ bool Decode(std::string_view text,State& output,const TextKey& pathKey){
             if((collection.id!=DefaultCollectionId&&!ValidId(collection.id))||!collectionIds.insert(collection.id).second)return false;
             const auto title=SanitizeTitle(collection.title);if(!title||*title!=collection.title)return false;
             collection.enabled=input.at("enabled").get<bool>();
+            if(input.contains("windowHidden")&&!input.at("windowHidden").is_boolean())return false;
+            collection.windowHidden=input.value("windowHidden",false);
             if(input.contains("locked")&&!input.at("locked").is_boolean())return false;
             if(input.contains("frosted")&&!input.at("frosted").is_boolean())return false;
             collection.locked=input.value("locked",false);

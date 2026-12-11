@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createBridge,validHostMessage} from '../bridge.js';
 import {initialState,reduce} from '../state.js';
+import {taskbarDisplayedPreferences} from '../system-feature-state.js';
 import {card} from '../pages.js';
 import {taskbarPage,taskbarStatus,taskbarNotice} from '../taskbar.js';
 import {minimizePage,minimizeStatus,minimizeNotice} from '../minimize.js';
@@ -24,17 +25,20 @@ test('taskbar and animation commands are exact and reject extra fields and coerc
   for(const key of ['enabled','transparent','autoHide'])
     for(const value of [false,true])assert.equal(bridge.send('taskbar',key,value),true);
   for(const value of ['auto-hide','fully-hidden'])assert.equal(bridge.send('taskbar','hideBehavior',value),true);
+  for(const value of ['transparent','tinted','frosted'])assert.equal(bridge.send('taskbar','backgroundStyle',value),true);
   for(const key of ['enabled','restore','launch','multiMonitor','unhideTaskbar'])
     for(const value of [false,true])assert.equal(bridge.send('minimize',key,value),true);
   for(const [key,values] of [['durationMs',[50,450,2000]],['unhideDurationMs',[0,450,5000]],['engine',['modern','classic']]])
     for(const value of values)assert.equal(bridge.send('minimize',key,value),true);
   for(const scope of ['taskbar','minimize'])assert.equal(bridge.send(scope,'reset'),true);
   assert.ok(sent.includes('v1|taskbar|transparent|false'));
+  assert.ok(sent.includes('v1|taskbar|backgroundStyle|frosted'));
   assert.ok(sent.includes('v1|minimize|durationMs|2000'));
   assert.equal(sent.at(-1),'v1|minimize|reset');
   for(const args of [
     ['taskbar','enabled','true'],['taskbar','transparentTaskbar',true],['taskbar','reset',false],
     ['taskbar','hideBehavior',true],['taskbar','hideBehavior','hidden'],['taskbar','hideBehavior','fully-hidden','extra'],
+    ['taskbar','backgroundStyle',true],['taskbar','backgroundStyle','liquid-glass'],['taskbar','backgroundStyle','frosted','extra'],
     ['minimize','durationMs',49],['minimize','durationMs',2001],['minimize','durationMs',50.5],
     ['minimize','durationMs','450'],['minimize','durationMs',Infinity],['minimize','durationMs',NaN],
     ['minimize','unhideDurationMs',-1],['minimize','unhideDurationMs',5001],
@@ -45,6 +49,7 @@ test('taskbar and animation commands are exact and reject extra fields and coerc
 
 test('taskbar state validates the asynchronous schema without saved/result fields',()=>{
   assert.equal(validHostMessage(taskbarMessage()),true);
+  assert.equal(validHostMessage(taskbarMessage({backgroundStyle:'tinted'})),true);
   assert.equal(validHostMessage({version:1,type:'navigate',page:'taskbar'}),true);
   for(const error of ['load','save','busy','unsupported','missing-payload','payload-integrity','conflict',
     'discover','read-appearance','apply-appearance','read-auto-hide','apply-auto-hide','core-start',
@@ -53,7 +58,8 @@ test('taskbar state validates the asynchronous schema without saved/result field
     assert.equal(validHostMessage(taskbarMessage({error})),true,error);
   for(const fields of [{enabled:1},{applying:'false'},{pendingRecovery:null},{taskbars:-1},{taskbars:1.5},{taskbars:33},
     {revision:-1},{revision:Number.MAX_SAFE_INTEGER+1},{mode:'unknown'},{loadStatus:'recovered'},
-    {hideBehavior:'hidden'},{hideBehavior:true},{error:'<script>'},{saved:true},{result:'applied'},{extra:1}])
+    {hideBehavior:'hidden'},{hideBehavior:true},{backgroundStyle:'liquid-glass'},{backgroundStyle:null},
+    {error:'<script>'},{saved:true},{result:'applied'},{extra:1}])
     assert.equal(validHostMessage(taskbarMessage(fields)),false,JSON.stringify(fields));
   for(const key of Object.keys(taskbarMessage())) {
     const message=taskbarMessage();delete message[key];assert.equal(validHostMessage(message),false,key);
@@ -72,7 +78,7 @@ test('taskbar access failure reaches the page with the precise error and no succ
   assert.equal(taskbarNotice(state,{hasInlineStatus:true}),null);
 });
 
-test('taskbar effect evidence crosses the bridge without treating core liveness as transparency',()=>{
+test('taskbar effect evidence crosses the bridge without treating core liveness as confirmation',()=>{
   const evidence={effectStatus:'applied',taskbarType:'xaml',stage:'background-applied',hresult:0,registeredTaskbars:2,backgrounds:2,appliedTaskbars:2,
     hideApplied:true,effectiveAutoHide:true,fullyHidden:false,autoHideDemand:true};
   assert.equal(validHostMessage(taskbarMessage(evidence)),true);
@@ -83,7 +89,7 @@ test('taskbar effect evidence crosses the bridge without treating core liveness 
   let state=reduce(initialState(),{type:'request',scope:'taskbar',key:'enabled',value:true});
   state=reduce(state,{type:'host',message:taskbarMessage({revision:1,loadStatus:'loaded',enabled:true,running:true})});
   assert.notEqual(state.taskbarStatus,'applied','the older live-only message cannot confirm a visible effect');
-  assert.match(taskbarStatus(state),/等待背景透明效果确认/);
+  assert.match(taskbarStatus(state),/等待背景效果确认/);
   assert.doesNotMatch(taskbarStatus(state),/设置已应用/);
   state=reduce(state,{type:'request',scope:'taskbar',key:'transparent',value:true});
   state=reduce(state,{type:'host',message:taskbarMessage({revision:2,loadStatus:'loaded',enabled:true,running:true,...evidence})});
@@ -91,6 +97,27 @@ test('taskbar effect evidence crosses the bridge without treating core liveness 
   assert.equal(state.taskbar.appliedTaskbars,2);
   assert.equal(state.taskbar.effectStatus,'applied');
   assert.equal(state.taskbar.taskbarType,'xaml');
+});
+
+test('taskbar background stays host-confirmed across style changes, failure and reset',()=>{
+  const applied=(fields={})=>taskbarMessage({enabled:true,running:true,effectStatus:'applied',loadStatus:'loaded',revision:1,...fields});
+  let state=reduce(initialState(),{type:'host',message:applied()});
+  assert.equal(state.taskbar.backgroundStyle,'transparent','older host messages retain the original default');
+  state=reduce(state,{type:'request',scope:'taskbar',key:'backgroundStyle',value:'frosted'});
+  state=reduce(state,{type:'host',message:applied({backgroundStyle:'frosted',applying:true,revision:2})});
+  assert.equal(state.taskbar.backgroundStyle,'transparent');
+  assert.equal(taskbarDisplayedPreferences(state).backgroundStyle,'frosted');
+  state=reduce(state,{type:'host',message:applied({backgroundStyle:'frosted',revision:2})});
+  assert.equal(state.taskbar.backgroundStyle,'frosted');
+  assert.equal(state.taskbarStatus,'applied');
+  state=reduce(state,{type:'request',scope:'taskbar',key:'backgroundStyle',value:'tinted'});
+  state=reduce(state,{type:'host',message:applied({backgroundStyle:'frosted',revision:3,error:'apply-appearance'})});
+  assert.equal(taskbarDisplayedPreferences(state).backgroundStyle,'frosted');
+  assert.equal(state.taskbarStatus,'error');
+  state=reduce(state,{type:'request',scope:'taskbar',key:'reset'});
+  assert.equal(taskbarDisplayedPreferences(state).backgroundStyle,'transparent');
+  state=reduce(state,{type:'host',message:applied({backgroundStyle:'frosted',revision:4})});
+  assert.notEqual(state.taskbarStatus,'applied','an unrelated acknowledgement cannot confirm a different style');
 });
 
 test('taskbar reload, timeout and hiding have independent truthful notices',()=>{
@@ -150,7 +177,8 @@ test('native animation lifecycle snapshots reach the subscribed page state',()=>
 test('pages preserve source controls and report recovery or incomplete runtime without success notices',()=>{
   const initial=initialState(),taskbarHtml=taskbarPage(initial),minimizeHtml=minimizePage(initial);
   assert.match(taskbarHtml,/data-settings-scope="taskbar"/);
-  assert.match(taskbarHtml,/任务栏透明化/);assert.match(taskbarHtml,/自动隐藏任务栏/);
+  assert.match(taskbarHtml,/自定义任务栏背景/);assert.match(taskbarHtml,/自动隐藏任务栏/);
+  for(const style of ['transparent','tinted','frosted'])assert.match(taskbarHtml,new RegExp(`data-select-value="${style}"`));
   assert.match(minimizeHtml,/data-settings-scope="minimize"/);
   assert.match(minimizeHtml,/id="minimize-durationMs"[^>]+value="450"/);
   assert.match(minimizeHtml,/id="minimize-unhideDurationMs"[^>]+value="450"/);
@@ -176,7 +204,10 @@ test('source defaults and direct settings routes are represented without optimis
   assert.deepEqual([state.taskbar.enabled,state.taskbar.transparentTaskbar,state.taskbar.autoHideTaskbar],[false,true,false]);
   const reset=reduce({...state,taskbar:{...state.taskbar,enabled:true,autoHideTaskbar:true}},
     {type:'request',scope:'taskbar',key:'reset'});
-  assert.deepEqual(reset.taskbarPending,{transparentTaskbar:true,autoHideTaskbar:false,hideBehavior:'auto-hide'});
+  assert.deepEqual(reset.taskbarPending,{enabled:true,transparentTaskbar:true,backgroundStyle:'transparent',autoHideTaskbar:false,hideBehavior:'auto-hide'});
+  const hideOnly=reduce({...state,taskbar:{...state.taskbar,enabled:true,transparentTaskbar:false,autoHideTaskbar:true}},
+    {type:'request',scope:'taskbar',key:'reset'});
+  assert.deepEqual(hideOnly.taskbarPending,{enabled:false,transparentTaskbar:false,backgroundStyle:'transparent',autoHideTaskbar:false,hideBehavior:'auto-hide'});
   assert.equal(reset.taskbar.enabled,true,'reset preserves the confirmed enable state');
   assert.deepEqual([state.minimize.enabled,state.minimize.durationMs,state.minimize.restore,state.minimize.launch,
     state.minimize.multiMonitor,state.minimize.unhideTaskbar,state.minimize.unhideDurationMs,state.minimize.engine],
@@ -219,7 +250,7 @@ test('taskbar startup restore shows the host preferences while it is still apply
 
 test('taskbar toggles respond immediately while confirmation and failures stay truthful',()=>{
   const settled=reduce(initialState(),{type:'host',message:taskbarMessage({revision:8,loadStatus:'loaded'})});
-  let state=reduce(settled,{type:'request',scope:'taskbar',key:'enabled',value:true});
+  let state=reduce(settled,{type:'request',scope:'taskbar',key:'transparent',value:true});
   const assertRequested=()=>{
     assert.equal(state.taskbar.enabled,false,'confirmed state must remain separate from requested state');
     assert.equal(state.taskbarStatus,'saving');
@@ -239,12 +270,12 @@ test('taskbar toggles respond immediately while confirmation and failures stay t
   assert.equal(state.taskbarStatus,'error');
   assert.match(card({id:'taskbar',title:'任务栏透明化',toggle:true},state),/aria-checked="false"/);
   assert.match(taskbarStatus(state),/启动失败/);
-  state=reduce(settled,{type:'request',scope:'taskbar',key:'enabled',value:true});
+  state=reduce(settled,{type:'request',scope:'taskbar',key:'transparent',value:true});
   state=reduce(state,{type:'unavailable',scope:'taskbar'});
   assert.match(card({id:'taskbar',title:'任务栏透明化',toggle:true},state),/aria-checked="false"/);
-  state=reduce(settled,{type:'request',scope:'taskbar',key:'enabled',value:true});
+  state=reduce(settled,{type:'request',scope:'taskbar',key:'transparent',value:true});
   state=reduce(state,{type:'host',message:taskbarMessage({revision:9,enabled:true,running:true,loadStatus:'loaded'})});
-  state=reduce(state,{type:'request',scope:'taskbar',key:'enabled',value:false});
+  state=reduce(state,{type:'request',scope:'taskbar',key:'transparent',value:false});
   assert.match(card({id:'taskbar',title:'任务栏透明化',toggle:true},state),/aria-checked="false"/);
   assert.equal(state.taskbar.enabled,true,'shutdown is not confirmed before the host reply');
   state=reduce(state,{type:'host',message:taskbarMessage({revision:10,loadStatus:'loaded'})});

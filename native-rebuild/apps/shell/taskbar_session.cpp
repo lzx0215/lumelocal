@@ -64,6 +64,7 @@ struct TaskbarSession::Impl {
         const auto text = nlohmann::json{
             {"version", 1}, {"type", "taskbar-state"}, {"enabled", p.enabled},
             {"transparentTaskbar", p.transparentTaskbar}, {"autoHideTaskbar", p.autoHideTaskbar},
+            {"backgroundStyle", taskbar::BackgroundStyleName(p.backgroundStyle)},
             {"hideBehavior", p.hideBehavior == taskbar::HideBehavior::FullyHidden ? "fully-hidden" : "auto-hide"},
             {"running", status.state.running}, {"applying", status.applying},
             {"pendingRecovery", status.state.pendingRecovery}, {"taskbars", status.state.taskbars},

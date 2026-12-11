@@ -17,9 +17,10 @@ public:
     taskbar::RestoreResult RestoreVisibility(const taskbar::Visibility&) override;
     void RepairHidden() override;
     taskbar::Error ReadClassic(std::vector<taskbar::Appearance>&) override;
-    taskbar::Error MakeTransparent(const taskbar::Appearance&) override;
+    taskbar::Error ApplyBackground(const taskbar::Appearance&, taskbar::BackgroundStyle) override;
     taskbar::RestoreResult RestoreAppearance(const taskbar::Appearance&) override;
     taskbar::Error StartCore() override;
+    taskbar::Error RefreshBackground(taskbar::BackgroundStyle) override;
     void ResetCoreFailure() override;
     bool CoreAlive() const override;
     taskbar::TransparencyStatus Transparency() const override;

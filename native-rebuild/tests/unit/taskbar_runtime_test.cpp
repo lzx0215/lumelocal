@@ -194,8 +194,9 @@ public:
         shared.autoHide = value; return Error::None;
     }
     Error ReadClassic(std::vector<Appearance>&) override { Check(false, "Windows 11 never applies Win10 accent"); return Error::None; }
-    Error MakeTransparent(const Appearance&) override { return Error::ApplyAppearance; }
+    Error ApplyBackground(const Appearance&, BackgroundStyle) override { return Error::ApplyAppearance; }
     RestoreResult RestoreAppearance(const Appearance&) override { return RestoreResult::Failed; }
+    Error RefreshBackground(BackgroundStyle) override { return Error::None; }
     Error StartCore() override {
         ++shared.starts; ++shared.active;
         while (shared.blockStart && !cancel) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -237,9 +238,10 @@ public:
         Appearance a; a.window = 1; a.process = 2; a.processCreated = 3; a.accent = 0;
         out = {a}; return Error::None;
     }
-    Error MakeTransparent(const Appearance&) override { ++writes; return Error::None; }
+    Error ApplyBackground(const Appearance&, BackgroundStyle) override { ++writes; return Error::None; }
     RestoreResult RestoreAppearance(const Appearance&) override { return RestoreResult::Restored; }
     Error StartCore() override { Check(false, "classic mode never starts the core"); return Error::CoreStart; }
+    Error RefreshBackground(BackgroundStyle) override { return Error::None; }
     bool CoreAlive() const override { return false; }
     Error StopCore(bool) override { return Error::None; }
 };

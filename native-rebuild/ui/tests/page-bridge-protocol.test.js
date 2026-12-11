@@ -6,8 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createBridge} from '../bridge.js';
+import {dockIconSpacings,dockPage,validDockState} from '../dock.js';
 import {validRadialShortcut} from '../radial.js';
 import {validExpandedLayout} from '../expanded-widgets.js';
+import {initialState,reduce} from '../state.js';
 
 const source = readFileSync(new URL('../../core/ui/page_bridge.cpp', import.meta.url), 'utf8');
 const layoutSource = readFileSync(new URL('../../core/dynamic_island/expanded_widgets.h', import.meta.url), 'utf8');
@@ -18,8 +20,12 @@ for(const [,name,expression] of layoutSource.matchAll(/inline constexpr unsigned
   layoutConstants.set(name,terms.reduce((value,term)=>value+(layoutConstants.has(term)?layoutConstants.get(term):Number(term)),0));
 }
 const exact = new Set([...source.matchAll(/\{\s*L"(v1\|[^"]*)"\s*,\s*PageCommand::\w+\s*\}/g)].map(m => m[1]));
-const numeric = [...source.matchAll(/\{L"(v1\|[^"]*\|)",(\d+),(\d+|dynamic_island::ExpandedLayoutMaximum),PageCommand::\w+\}/g)]
-  .map(m => ({prefix: m[1], min: Number(m[2]), max: m[3]==='dynamic_island::ExpandedLayoutMaximum'?layoutConstants.get('ExpandedLayoutMaximum'):Number(m[3])}));
+const dockModel = readFileSync(new URL('../../core/dock/dock_model.h', import.meta.url), 'utf8');
+const namedLimits = {'dynamic_island::ExpandedLayoutMaximum': layoutConstants.get('ExpandedLayoutMaximum')};
+for (const [,name,value] of dockModel.matchAll(/\b((?:Min|Max)(?:IconSpacing|ControlIconScale|ControlIconSpacing))\s*=\s*(\d+)/g))
+  namedLimits[`dock::${name}`] = Number(value);
+const numeric = [...source.matchAll(/\{L"(v1\|[^"]*\|)",(\w+(?:::\w+)?),(\w+(?:::\w+)?),PageCommand::\w+\}/g)]
+  .map(([,prefix,min,max]) => ({prefix, min: namedLimits[min] ?? Number(min), max: namedLimits[max] ?? Number(max)}));
 const delay = source.match(/delayPrefix = L"(v1\|[^"]*\|)";[\s\S]*?if \(delay < (\d+) \|\| delay > (\d+)\)/);
 numeric.push({prefix: delay[1], min: Number(delay[2]), max: Number(delay[3])});
 // Drops carry files and go through postMessageWithAdditionalObjects, not send().
@@ -56,6 +62,7 @@ const toParts = message => message.split('|').slice(1)
 test('the C++ table was read', () => {
   assert.ok(exact.size > 100, `exact commands: ${exact.size}`);
   assert.ok(numeric.length >= 16, `numeric command ranges: ${numeric.length}`);
+  for (const {prefix,min,max} of numeric) assert.ok(Number.isInteger(min) && Number.isInteger(max), prefix);
   for (const message of dropMessages) assert.ok(exact.has(message), message);
 });
 
@@ -126,9 +133,57 @@ test('everything the page sends is accepted by the host', () => {
   assert.ok(accepted > exact.size, `accepted ${accepted}`);
 });
 
-// The settings pages carry a third copy of each range: the slider or number
-// field bounds, the state validator and the dock spacing list. Each must
-// match the host's range for the command it sends.
+test('Dock icon spacing accepts the same range in the controls, bridge and host snapshots', () => {
+  const prefix = 'v1|dock|iconSpacing|';
+  const {min,max} = numeric.find(command=>command.prefix===prefix);
+  assert.deepEqual(dockIconSpacings,Array.from({length:max-min+1},(_,index)=>min+index));
+  const state = initialState();
+  const snapshot = {version:1,type:'dock-state',...state.dock,materialStatus:'native-ready',
+    loadStatus:'loaded',error:'',result:'snapshot',saved:false};
+  for (const value of [min,24,48,max,min-1,max+1]) {
+    const valid = value>=min&&value<=max;
+    assert.equal(pageSends(['dock','iconSpacing',value]),valid?prefix+value:null);
+    assert.equal(validDockState({...snapshot,iconSpacing:value}),valid);
+  }
+  const renderedDock = dockPage({...state,dock:{...state.dock,iconSpacing:max}});
+  for (const id of ['dock-icon-spacing','dock-icon-spacing-number'])
+    assert.match(renderedDock,new RegExp(`id="${id}"[^>]*min="${min}" max="${max}"[^>]*value="${max}"`));
+});
+
+test('Dock system button size and spacing are separate settings through the page bridge', () => {
+  const state = initialState();
+  const snapshot = {version:1,type:'dock-state',...state.dock,iconScale:83,iconSpacing:23,materialStatus:'native-ready',
+    loadStatus:'loaded',error:'',result:'snapshot',saved:false};
+  delete snapshot.controlIconScale;
+  delete snapshot.controlIconSpacing;
+  const previous = reduce(state,{type:'host',message:snapshot});
+  assert.equal(validDockState(snapshot),true);
+  assert.equal(previous.dock.controlIconScale,83);
+  assert.equal(previous.dock.controlIconSpacing,10);
+
+  const message = {...snapshot,controlIconScale:104,controlIconSpacing:13,result:'applied',saved:true};
+  assert.equal(validDockState(message),true);
+  const confirmed = reduce(previous,{type:'host',message});
+  assert.equal(confirmed.dockStatus,'saved');
+  assert.equal(confirmed.dock.iconScale,83);
+  assert.equal(confirmed.dock.iconSpacing,23);
+  const rendered = dockPage(confirmed);
+  for (const [key,id] of [['controlIconScale','dock-control-icon-scale'],['controlIconSpacing','dock-control-icon-spacing']]) {
+    const prefix = `v1|dock|${key}|`;
+    const {min,max} = numeric.find(command=>command.prefix===prefix);
+    const selected = message[key];
+    assert.equal(confirmed.dock[key],selected);
+    for (const value of [min,selected,max,min-1,max+1]) {
+      const valid = value>=min&&value<=max;
+      assert.equal(pageSends(['dock',key,value]),valid?prefix+value:null);
+      assert.equal(validDockState({...message,[key]:value}),valid);
+    }
+    for (const fieldId of [id,`${id}-number`])
+      assert.match(rendered,new RegExp(`id="${fieldId}"[^>]*min="${min}" max="${max}"[^>]*value="${selected}"`));
+  }
+});
+
+// Slider, number field and validator ranges must match the host command ranges.
 test('settings page controls use the host ranges', () => {
   const read = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
   const host = Object.fromEntries(numeric.map(({prefix, min, max}) => [prefix, [min, max]]));
@@ -145,8 +200,6 @@ test('settings page controls use the host ranges', () => {
     expect(`dock.js sync ${m[1]}`, `v1|dock|${dockKey[m[1]]}|`, m[2], m[3]);
   for (const m of dock.matchAll(/inRange\(message\.(\w+),(\d+),(\d+)\)/g))
     if (host[`v1|dock|${m[1]}|`]) expect(`dock.js state ${m[1]}`, `v1|dock|${m[1]}|`, m[2], m[3]);
-  const spacing = dock.match(/dockIconSpacings=Array\.from\(\{length:(\d+)\},\(_,index\)=>(\d+)\+index\)/);
-  expect('dock.js spacing list', 'v1|dock|iconSpacing|', spacing[2], Number(spacing[2]) + Number(spacing[1]) - 1);
   for (const [id,key,label] of [['organizer-icon-scale','iconScale','icon scale'],
     ['organizer-icon-spacing','iconSpacing','icon spacing']]) {
     const range=organizer.match(new RegExp(`ettingsRange\\((?:root,)?'${id}',[^]*?\\?\\?\\d+,(\\d+),(\\d+),`));

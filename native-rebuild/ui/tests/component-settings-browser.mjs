@@ -28,6 +28,7 @@ export const components=[
 const stylesheets=['reference.css','titlebar.css','app.css','clock.css','calendar.css','radial.css','settings-frame.css','dynamic-island.css','island-notifications.css','todo-board.css','lume-icons.css','application-settings.css','music.css','interaction-motion.css'];
 const ui=path.resolve(fileURLToPath(new URL('../',import.meta.url)));
 const action=scope=>scope==='clock'?'toggle':`${scope}-toggle`;
+const cardKey=scope=>scope==='taskbar'?'transparent':'enabled';
 const reset=scope=>scope==='clock'?'reset':`${scope}-reset`;
 const controlSelector=key=>`[id="${key}"],[data-action="${key}"]`;
 const masterSelectors=components.map(({scope})=>`[data-action="${action(scope)}"]`).join(',');
@@ -125,10 +126,10 @@ function installNativeFixture({messages,initial}) {
         });
         return;
       }
-      let match=typeof command==='string'&&/^v1\|([^|]+)\|enabled\|(true|false)$/.exec(command);
-      if(match&&Object.hasOwn(messages,match[1])) {
+      let match=typeof command==='string'&&/^v1\|([^|]+)\|(enabled|transparent)\|(true|false)$/.exec(command);
+      if(match&&Object.hasOwn(messages,match[1])&&match[2]===(match[1]==='taskbar'?'transparent':'enabled')) {
         if(pending.has(match[1]))throw new Error(`${match[1]} 重复发送忙碌中的启停命令`);
-        pending.set(match[1],match[2]==='true');
+        pending.set(match[1],match[3]==='true');
       } else if((match=typeof command==='string'&&/^v1\|organizer\|instance\|([1-9]\d*)$/.exec(command))) {
         const snapshot=organizerSnapshots[Number(match[1])-1];
         if(snapshot)receive(snapshot);
@@ -360,7 +361,7 @@ function assertHidden(value) {
 async function clickAndReply(fixture,scope,enabled,fail=false) {
   const {page}=fixture,toggle=page.locator(`.Card [data-action="${action(scope)}"]`);
   await toggle.click();
-  assert.equal(await page.evaluate(()=>componentFixture.commands.at(-1)),`v1|${scope}|enabled|${enabled}`,
+  assert.equal(await page.evaluate(()=>componentFixture.commands.at(-1)),`v1|${scope}|${cardKey(scope)}|${enabled}`,
     '必须通过真实卡片事件发送正确原生命令');
   assert.equal(await toggle.evaluate(element=>element.disabled||element.getAttribute('aria-disabled')==='true'),
     true,'等待宿主确认时应阻止重复启停');
@@ -456,7 +457,7 @@ export async function checkCardNotices(fixture,{scope}) {
   const commands=await page.evaluate(({scope,before})=>componentFixture.commands.slice(before)
     .filter(command=>typeof command==='string'&&command.startsWith(`v1|${scope}|`)),
   {scope,before:beforeCommands});
-  assert.deepEqual(commands,[true,false,true,true,false].map(value=>`v1|${scope}|enabled|${value}`),
+  assert.deepEqual(commands,[true,false,true,true,false].map(value=>`v1|${scope}|${cardKey(scope)}|${value}`),
     '保留启用、关闭、失败、重试及最终关闭的完整事件链');
 }
 

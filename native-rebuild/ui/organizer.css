@@ -26,7 +26,7 @@
   background: rgba(255, 255, 255, 0.05);
   color: #e6e9f2;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   font-weight: 550;
   cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease;
@@ -63,7 +63,7 @@
 .organizer-btn--sm {
   min-height: 26px;
   padding: 3px 8px;
-  font-size: 11px;
+  font-size: calc(11px * var(--app-font-scale, 1));
 }
 
 .organizer-rules-list {
@@ -75,7 +75,7 @@
 .organizer-section-note {
   margin: 0;
   color: rgba(255, 255, 255, 0.56);
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   line-height: 1.5;
 }
 
@@ -108,7 +108,7 @@
 }
 
 .organizer-rule-name {
-  font-size: 13px;
+  font-size: calc(13px * var(--app-font-scale, 1));
   font-weight: 620;
   color: #f4f6fb;
 }
@@ -118,7 +118,7 @@
   align-items: center;
   padding: 2px 7px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: calc(11px * var(--app-font-scale, 1));
   background: rgba(91, 123, 234, 0.18);
   color: #bfd0ff;
 }
@@ -129,7 +129,7 @@
 }
 
 .organizer-rule-meta {
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   color: rgba(255, 255, 255, 0.62);
   overflow-wrap: anywhere;
 }
@@ -159,7 +159,7 @@
 
 .organizer-field > label,
 .organizer-field-label {
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   font-weight: 600;
   color: rgba(255, 255, 255, 0.78);
 }
@@ -175,7 +175,7 @@
   background: var(--beauty-control, #25282e);
   color: #f4f6fb;
   font: inherit;
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--app-font-scale, 1));
 }
 
 .organizer-input:focus,
@@ -193,7 +193,7 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.04);
   color: #dce1ee;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   cursor: pointer;
 }
 
@@ -211,7 +211,7 @@
 .organizer-form-error {
   margin: 0;
   color: #ff9494;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
 }
 
 .organizer-form-footer {
@@ -232,7 +232,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   color: rgba(255, 255, 255, 0.72);
 }
 
@@ -282,7 +282,7 @@
 }
 
 .organizer-picker-item__name {
-  font-size: 12.5px;
+  font-size: calc(12.5px * var(--app-font-scale, 1));
   color: #f3f5fa;
   overflow: hidden;
   text-overflow: ellipsis;

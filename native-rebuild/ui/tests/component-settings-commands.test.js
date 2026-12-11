@@ -23,7 +23,8 @@ test('component selections keep exact command keys and numeric conversions',()=>
     'todayTodo-material':['todayTodo','material'],'almanac-material':['almanac','material'],
     'weather-material':['weather','material'],
     'organizer-material':['organizer','material'],'minimize-engine':['minimize','engine'],
-    'taskbar-hide-behavior':['taskbar','hideBehavior'],'radial-material':['radial','material'],
+    'taskbar-background-style':['taskbar','backgroundStyle'],'taskbar-hide-behavior':['taskbar','hideBehavior'],
+    'radial-material':['radial','material'],
     'dock-material':['dock','material'],'dynamicIsland-size':['dynamicIsland','size'],'dynamicIsland-material':['dynamicIsland','material'],
   };
   for(const [id,prefix] of Object.entries(strings)) {
@@ -31,7 +32,8 @@ test('component selections keep exact command keys and numeric conversions',()=>
     assert.deepEqual(f.commands.at(-1),[...prefix,'selected']);
   }
   for(const [id,key] of Object.entries({'dock-icon-scale':'iconScale','dock-position':'position',
-    'dock-bottom-offset':'bottomOffset','dock-icon-spacing':'iconSpacing'})) {
+    'dock-bottom-offset':'bottomOffset','dock-icon-spacing':'iconSpacing',
+    'dock-control-icon-scale':'controlIconScale','dock-control-icon-spacing':'controlIconSpacing'})) {
     f.controller.select(id,'42');assert.deepEqual(f.commands.at(-1),['dock',key,42]);
   }
   for(const [value,expected] of [['desktop',false],['above',true]]) {
@@ -51,7 +53,7 @@ test('component buttons toggle the current confirmed property and preserve speci
     for(const enabled of [false,true]) {
       f.state[scope].enabled=enabled;
       assert.equal(f.controller.action(scope==='clock'?'toggle':`${scope}-toggle`),true);
-      assert.deepEqual(f.commands.at(-1),[scope,'enabled',!enabled]);
+      assert.deepEqual(f.commands.at(-1),[scope,scope==='taskbar'?'transparent':'enabled',!enabled]);
     }
     assert.equal(f.controller.action(scope==='clock'?'reset':`${scope}-reset`),true);
     assert.deepEqual(f.commands.at(-1),[scope,'reset']);
@@ -86,6 +88,16 @@ test('component buttons toggle the current confirmed property and preserve speci
     f.controller.action(`dynamicIsland-${key}`);assert.deepEqual(f.commands.at(-1),['dynamicIsland',key]);
   }
   for(const action of [undefined,'music-toggle','notes-toggle','back','clear','wallpaper-apply'])assert.equal(f.controller.action(action),false);
+});
+
+test('taskbar switches target one effective preference in every saved state',()=>{
+  for(const enabled of [true,false])for(const transparentTaskbar of [true,false])for(const autoHideTaskbar of [true,false]) {
+    const f=fixture();
+    Object.assign(f.state.taskbar,{enabled,transparentTaskbar,autoHideTaskbar});
+    for(const action of ['taskbar-toggle','taskbar-transparent','taskbar-autoHide'])f.controller.action(action);
+    assert.deepEqual(f.commands,[['taskbar','transparent',!(enabled&&transparentTaskbar)],
+      ['taskbar','transparent',!(enabled&&transparentTaskbar)],['taskbar','autoHide',!(enabled&&autoHideTaskbar)]]);
+  }
 });
 
 test('number submissions honor bounds, restore invalid values and keep busy duration fields unchanged',()=>{

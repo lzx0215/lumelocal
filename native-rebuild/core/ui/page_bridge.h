@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/dock/dock_model.h"
 #include "core/dynamic_island/expanded_widgets.h"
 #include <optional>
 #include <string>
@@ -69,7 +70,8 @@ enum class PageCommand {
     IconsDelayFirst,
     IconsDelayLast = IconsDelayFirst + 57,
     TaskbarEnable, TaskbarDisable, TaskbarTransparentOn, TaskbarTransparentOff,
-    TaskbarAutoHideOn, TaskbarAutoHideOff, TaskbarHideFully, TaskbarHideAuto, TaskbarReset,
+    TaskbarAutoHideOn, TaskbarAutoHideOff, TaskbarHideFully, TaskbarHideAuto,
+    TaskbarBackgroundTransparent, TaskbarBackgroundTinted, TaskbarBackgroundFrosted, TaskbarReset,
     MinimizeEnable, MinimizeDisable, MinimizeRestoreOn, MinimizeRestoreOff,
     MinimizeLaunchOn, MinimizeLaunchOff, MinimizeMultiMonitorOn, MinimizeMultiMonitorOff,
     MinimizeUnhideTaskbarOn, MinimizeUnhideTaskbarOff, MinimizeModern, MinimizeClassic, MinimizeReset,
@@ -103,7 +105,11 @@ enum class PageCommand {
     DockBottomOffsetFirst,
     DockBottomOffsetLast = DockBottomOffsetFirst + 160,
     DockIconSpacingFirst,
-    DockIconSpacingLast = DockIconSpacingFirst + 20,
+    DockIconSpacingLast = DockIconSpacingFirst + dock::MaxIconSpacing - dock::MinIconSpacing,
+    DockControlIconScaleFirst,
+    DockControlIconScaleLast = DockControlIconScaleFirst + dock::MaxControlIconScale - dock::MinControlIconScale,
+    DockControlIconSpacingFirst,
+    DockControlIconSpacingLast = DockControlIconSpacingFirst + dock::MaxControlIconSpacing - dock::MinControlIconSpacing,
     DockLaunchpadScaleFirst,
     DockLaunchpadScaleLast=DockLaunchpadScaleFirst+80,
     DockLaunchpadIconScaleFirst,

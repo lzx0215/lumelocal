@@ -19,9 +19,10 @@ public:
     // Shows taskbars left fully hidden without a journal entry.
     virtual void RepairHidden() {}
     virtual Error ReadClassic(std::vector<Appearance>&) = 0;
-    virtual Error MakeTransparent(const Appearance&) = 0;
+    virtual Error ApplyBackground(const Appearance&, BackgroundStyle) = 0;
     virtual RestoreResult RestoreAppearance(const Appearance&) = 0;
     virtual Error StartCore() = 0;
+    virtual Error RefreshBackground(BackgroundStyle) = 0;
     // Only an explicit transparency request may retry a blocked initialization.
     // Maintenance, restoration and shutdown must retain the failure.
     virtual void ResetCoreFailure() {}

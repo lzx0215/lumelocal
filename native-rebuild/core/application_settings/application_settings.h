@@ -12,6 +12,9 @@ namespace lume::application_settings {
 inline constexpr char CurrentVersion[] = "1.1.6";
 inline constexpr char NativeRuntime[] = "native-win32";
 inline constexpr char NativeChannel[] = "native-verification";
+inline constexpr int MinFontScale = 90;
+inline constexpr int MaxFontScale = 130;
+inline constexpr int DefaultFontScale = 100;
 
 struct Preferences {
     std::string language = "zh-CN";
@@ -24,6 +27,7 @@ struct Preferences {
     int interfaceScale = 75;
     std::vector<std::string> gamePrograms;
     std::string uiTheme = "dark-violet";
+    int fontScale = DefaultFontScale;
 };
 enum class ReadStatus { Missing, Loaded, Failed };
 struct FileRead {
@@ -84,6 +88,7 @@ public:
     bool SetLanguage(const std::string& language);
     bool SetUiTheme(const std::string& theme);
     bool SetInterfaceScale(int percent);
+    bool SetFontScale(int percent);
     bool SetGamePrograms(std::vector<std::string> programs);
     bool SetBalancedMode(bool enabled);
     bool SetAutostart(bool enabled);

@@ -26,7 +26,7 @@
 .clock-preview-disclosure {
   margin: 24px 0;
   color: rgba(255, 255, 255, 0.6);
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
 }
 .clock-preview-disclosure summary {
   cursor: pointer;

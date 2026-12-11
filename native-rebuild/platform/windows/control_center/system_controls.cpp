@@ -337,7 +337,7 @@ HWND Win10Chevron() {
 }
 // Windows 11: the chevron is the leftmost SystemTray.NormalButton and, unlike
 // app icons, has no Image child. Language independent.
-com_ptr<IUIAutomationInvokePattern> Win11Chevron(HWND tray) {
+com_ptr<IUIAutomationInvokePattern> Win11Chevron(HWND tray, HWND bridge) {
     // Explorer creates the overflow lazily. Its absence before the first click
     // says nothing about whether the chevron exists.
     com_ptr<IUIAutomation> automation;
@@ -349,7 +349,6 @@ com_ptr<IUIAutomationInvokePattern> Win11Chevron(HWND tray) {
     }
     // Hidden taskbars expose no descendants through their root UIA provider.
     // Explorer's XAML child still exposes the chevron without revealing the bar.
-    const HWND bridge=FindWindowExW(tray,nullptr,L"Windows.UI.Composition.DesktopWindowContentBridge",nullptr);
     VARIANT name;
     VariantInit(&name);
     name.vt = VT_BSTR;name.bstrVal = SysAllocString(L"SystemTray.NormalButton");
@@ -531,18 +530,22 @@ bool OpenTrayOverflow(POINT anchor) {
     HWND overflow=VisibleOverflow();
     bool invoked=false;
     if(!overflow){
-        if(const HWND chevron=Win10Chevron())
-            invoked=SendMessageTimeoutW(chevron,BM_CLICK,0,0,SMTO_ABORTIFHUNG,500,nullptr)!=0;
-        else {
+        const HWND legacyChevron=Win10Chevron();
+        const HWND bridge=FindWindowExW(tray,nullptr,L"Windows.UI.Composition.DesktopWindowContentBridge",nullptr);
+        // On Windows 11 the compatibility toolbar can still expose a visible
+        // Button that accepts BM_CLICK without opening the XAML overflow.
+        if(bridge||!legacyChevron){
             const HRESULT apartment=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             if(SUCCEEDED(apartment)||apartment==RPC_E_CHANGED_MODE){
                 {
-                    const auto invoke=Win11Chevron(tray);
+                    const auto invoke=Win11Chevron(tray,bridge);
                     invoked=invoke&&SUCCEEDED(invoke->Invoke());
                 }
                 if(SUCCEEDED(apartment))CoUninitialize();
             }
         }
+        if(!invoked&&legacyChevron)
+            invoked=SendMessageTimeoutW(legacyChevron,BM_CLICK,0,0,SMTO_ABORTIFHUNG,500,nullptr)!=0;
         // Explorer may have finished opening during Invoke; do not sleep first.
         if(invoked){
             const auto deadline=GetTickCount64()+1200;

@@ -79,6 +79,7 @@ export function validOrganizerCommand(action, fields = {}) {
         (!Object.hasOwn(fields, 'targetMode') || ['standalone', 'tab'].includes(fields.targetMode)) &&
         validRuleFields(fields.presets, fields.extensions);
     case 'detach-tab':
+    case 'show-collection':
       return exactKeys(fields, ['collectionId']) && validOrganizerId(fields.collectionId);
     case 'update-rule':
       return exactKeys(fields, ['id', 'name', 'collectionId', 'enabled', 'presets', 'extensions']) &&

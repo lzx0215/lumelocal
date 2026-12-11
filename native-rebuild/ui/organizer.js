@@ -64,6 +64,19 @@ function renderPresetBar(disabled) {
     `<button type="button" class="organizer-preset-chip" data-organizer-preset-add="${key}" ${disabled?'disabled':''}>+ ${escapeHTML(labels[key])}</button>`
   ),`<button type="button" class="organizer-preset-chip" data-organizer-preset-add="custom" ${disabled?'disabled':''}>+ ${escapeHTML(t('自定义','Custom'))}</button>`].join('');
 }
+const canShowWindow=state=>state.organizer.enabled&&!['loading','saving','unavailable'].includes(state.organizerStatus);
+const hiddenWindowMarkup=new WeakMap();
+function renderHiddenWindows(state) {
+  const windows=(state.organizer.collections??[]).filter(collection=>collection.windowHidden===true);
+  if(!windows.length)return '';
+  const disabled=canShowWindow(state)?'':'disabled';
+  const rows=windows.map(({id,title})=>`<div class="setting-row">
+    <span class="setting-row__label">${escapeHTML(title)}</span>
+    <button type="button" class="organizer-btn" data-organizer-show-collection="${escapeHTML(id)}"
+      aria-label="${escapeHTML(t(`重新显示「${title}」`,`Show "${title}" again`))}" ${disabled}>${escapeHTML(t('重新显示','Show again'))}</button>
+  </div>`).join('');
+  return settingsGroup(rows,t('已关闭的收纳窗口','Closed organizer windows'));
+}
 export function organizerStatus(state){
   if(state.organizerStatus==='saving')return typeof state.organizerPending==='boolean'
     ? state.organizerPending?t('正在开启...','Starting...'):t('正在关闭...','Stopping...')
@@ -75,7 +88,7 @@ export function organizerStatus(state){
     rollback:t('图标收纳恢复失败，请重新启用组件','Could not restore the icon organizer. Enable the widget again.'),editor:t('收纳标题编辑器启动失败，请重试','Could not open the organizer title editor. Please try again.'),
     open:t('无法打开收纳项目，请检查默认应用和访问权限','Could not open the item. Check the default app and access permissions.'),invalid:t('收纳项目无效，请选择有效的本地文件或文件夹','Invalid item. Select a valid local file or folder.'),
     recycle:t('部分图标未移入回收站，已保留在收纳中','Some icons could not be recycled and remain in the collection.'),
-    target:t('收纳项目不存在或无法访问，请检查原文件','The item is missing or inaccessible. Check the original file.'),limit:t('收纳框数量已达上限，请合并或关闭空收纳框后重试','The collection limit has been reached. Merge collections or close empty collections and try again.'),
+    target:t('收纳项目不存在或无法访问，请检查原文件','The item is missing or inaccessible. Check the original file.'),limit:t('收纳框数量已达上限，请合并收纳框或删除空收纳框后重试','The collection limit has been reached. Merge collections or delete empty collections and try again.'),
   }[state.organizerError]||t('图标收纳配置读取失败，当前使用默认设置；尚未保存','Could not load icon organizer settings. Using defaults; not yet saved.');
   if(state.organizerLoadStatus==='recovered')return t('已从备份恢复图标收纳配置，尚未保存到主配置','Icon organizer settings restored from backup; not yet saved to the main configuration.');
   if(state.organizerMaterialStatus==='transparent-fallback')return t('当前使用兼容材质','Using a compatible material.');
@@ -92,7 +105,9 @@ export function organizerNotice(state,{previousStatus,hasInlineStatus=false}={})
 export function organizerPage(state,tab='settings'){
   const description=t('在桌面集中收纳快捷方式、文件与文件夹。','Organize shortcuts, files and folders on your desktop.');
   const disabled=state.organizerStatus==='saving',p=state.organizer;
+  const hiddenWindows=tab==='settings'?renderHiddenWindows(state):'';
   const body=tab==='settings'?
+    `<div data-organizer-hidden-windows ${hiddenWindows?'':'hidden'}>${hiddenWindows}</div>`+
     settingsGroup(`<div class="setting-row organizer-title-row">
       <button type="button" id="organizer-title" class="organizer-collection-name" data-organizer-title
         title="${escapeHTML(t('双击或按 F2 编辑名称','Double-click or press F2 to edit the name'))}"
@@ -129,6 +144,7 @@ export function organizerPage(state,tab='settings'){
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3>
       <p>${t('默认有「桌面」和「文件」两个标签，图标大小为 70%。个人桌面和公共桌面上的应用及其快捷方式会自动同步到「桌面」，其他项目会同步到「文件」。','The organizer starts with Desktop and Files tabs and 70% icon size. Apps and app shortcuts from your personal and public desktops sync to Desktop. Other items sync to Files.')}</p>
       <p>${t('可将文件或文件夹拖入收纳，拖动图标排序，双击打开。右键选择「显示方式」，可切换折叠或展开，也可选择列表或图标布局。两项选择分别保存。','Drag files or folders into the organizer, drag icons to reorder them, and double-click to open. In the right-click menu, Display lets you collapse or expand the organizer and choose a list or icon layout. Each choice is saved separately.')}</p>
+      <p>${t('右键选择「关闭组件」会隐藏当前收纳窗口。可在设置的「已关闭的收纳窗口」中重新显示。','Choose Close widget from the right-click menu to hide the current organizer window. Show it again under Closed organizer windows in Settings.')}</p>
       <p>${t('右键图标打开「删除设置」。「移出收纳」只移除收纳条目，保留原文件。「删除图标」会在确认后将所选桌面项目移入回收站。','Right-click an icon and open Deletion settings. Remove from organizer keeps the original files. Delete icon asks for confirmation before moving the selected desktop items to the Recycle Bin.')}</p>
       <p>${t('整理好之后桌面上新出现的文件、文件夹和快捷方式，会放进一个名为「新增」的收纳。把图标移到别的收纳或移除后，不会再次出现。','Files, folders and shortcuts that appear on the desktop after it was organized go into a collection named 新增. An icon you move to another collection or remove does not come back.')}</p>
       <p>${t('可在设置页添加「自动分类规则」（按应用程序、文件夹、图片、文档、音视频、压缩包、代码或自定义后缀自动归类），规则变更会即时整理默认标签中的图标；快捷方式会按指向目标判定分类。','Add automatic classification rules in Settings (by application, folder, image, document, media, archive, code, or custom extensions). Shortcuts are classified by their target without probing offline paths.')}</p>
@@ -246,6 +262,15 @@ export function syncOrganizerControls(root,state){
   if(moveBtn)moveBtn.textContent=t(`选择图标加入「${state.organizer.title}」`,`Pick icons for "${state.organizer.title}"`);
   const rulesList=root.querySelector('[data-organizer-rules-list]');
   if(rulesList)rulesList.innerHTML=renderRulesList(state);
+  const hiddenWindows=root.querySelector('[data-organizer-hidden-windows]');
+  if(hiddenWindows){
+    const markup=renderHiddenWindows(state);
+    if(hiddenWindowMarkup.get(hiddenWindows)!==markup){
+      hiddenWindows.innerHTML=markup;
+      hiddenWindows.hidden=!markup;
+      hiddenWindowMarkup.set(hiddenWindows,markup);
+    }
+  }
 }
 
 export function mountOrganizerManager(root,{getState,send}) {
@@ -396,6 +421,13 @@ export function mountOrganizerManager(root,{getState,send}) {
     if(!button||button.disabled)return;
     const state=getState();
     if(isBusy(state))return;
+
+    const hiddenId=button.dataset.organizerShowCollection;
+    if(hiddenId){
+      if(canShowWindow(state)&&state.organizer.collections?.some(collection=>collection.id===hiddenId&&collection.windowHidden))
+        send('show-collection',{collectionId:hiddenId});
+      return;
+    }
 
     const preset=button.dataset.organizerPresetAdd;
     if(preset){

@@ -9,22 +9,22 @@ DecodedPreferences DecodePreferences(std::string_view bytes) noexcept {
         const auto json = detail::ParseObject(bytes);
         if (!json.contains("version") || !json["version"].is_number_integer())
             return {{}, "preferences-invalid"};
-        // Version 3 adds interfaceScale, version 4 adds the interface theme,
-        // and version 5 stored an update reminder preference. Version 6 drops it.
-        if (json["version"] != 1 && json["version"] != 2 && json["version"] != 3 &&
-            json["version"] != 4 && json["version"] != 5 && json["version"] != 6)
+        // Older versions use the default font scale.
+        const auto& version = json.at("version");
+        if (version < 1 || version > 7)
             return {{}, "preferences-version"};
         const bool hasDirectory = json.contains("wallpaperDirectory");
         const bool hasScale = json.contains("interfaceScale");
+        const bool hasFontScale = json.contains("fontScale");
         const bool hasTheme = json.contains("uiTheme");
         const bool hasUpdateReminders = json.contains("updateReminders");
-        if ((json["version"] >= 3 && (!hasScale || !hasDirectory)) ||
-            (json["version"] < 3 && hasScale) || (json["version"] >= 4 && !hasTheme) ||
-            (json["version"] < 4 && hasTheme) || (json["version"] == 5 && !hasUpdateReminders) ||
-            (json["version"] != 5 && hasUpdateReminders)) return {{}, "preferences-invalid"};
+        if ((version >= 3 && !hasDirectory) || (version >= 3) != hasScale ||
+            (version >= 4) != hasTheme || (version == 5) != hasUpdateReminders ||
+            (version >= 7) != hasFontScale) return {{}, "preferences-invalid"};
         const bool hasGames=json.contains("gamePrograms");
         if (json.size() != 4u + (hasGames ? 1u : 0u) + (hasDirectory ? 1u : 0u) + (hasScale ? 1u : 0u) +
-                (hasTheme ? 1u : 0u) + (hasUpdateReminders ? 1u : 0u) || !json.at("language").is_string() ||
+                (hasTheme ? 1u : 0u) + (hasUpdateReminders ? 1u : 0u) + (hasFontScale ? 1u : 0u) ||
+            !json.at("language").is_string() ||
             !json.at("balancedMode").is_boolean() || !json.at("autostart").is_boolean())
             return {{}, "preferences-invalid"};
         Preferences preferences;
@@ -54,6 +54,12 @@ DecodedPreferences DecodePreferences(std::string_view bytes) noexcept {
                 return {{}, "preferences-invalid"};
             preferences.interfaceScale = percent.get<int>();
         }
+        if (hasFontScale) {
+            const auto& percent = json.at("fontScale");
+            if (!percent.is_number_integer() || percent < MinFontScale || percent > MaxFontScale)
+                return {{}, "preferences-invalid"};
+            preferences.fontScale = percent.get<int>();
+        }
         if (hasGames) {
             if (!hasScale || !json["gamePrograms"].is_array() || json["gamePrograms"].size()>16)
                 return {{}, "preferences-invalid"};
@@ -69,10 +75,10 @@ DecodedPreferences DecodePreferences(std::string_view bytes) noexcept {
     } catch (...) { return {{}, "preferences-invalid"}; }
 }
 std::string EncodePreferences(const Preferences& preferences) {
-    auto json=nlohmann::json{{"version", 6}, {"language", preferences.language},
+    auto json=nlohmann::json{{"version", 7}, {"language", preferences.language},
         {"balancedMode", preferences.balancedMode}, {"autostart", preferences.autostart},
         {"wallpaperDirectory", preferences.wallpaperDirectory}, {"interfaceScale", preferences.interfaceScale},
-        {"uiTheme", preferences.uiTheme}};
+        {"uiTheme", preferences.uiTheme}, {"fontScale", preferences.fontScale}};
     if (!preferences.gamePrograms.empty()) json["gamePrograms"]=preferences.gamePrograms;
     return json.dump();
 }
@@ -81,7 +87,7 @@ std::wstring SerializeSnapshot(const Snapshot& state) {
         {"revision", state.revision}, {"language", state.preferences.language},
         {"balancedMode", state.preferences.balancedMode}, {"autostart", state.preferences.autostart},
         {"interfaceScale", state.preferences.interfaceScale}, {"gamePrograms", state.preferences.gamePrograms},
-        {"uiTheme", state.preferences.uiTheme},
+        {"uiTheme", state.preferences.uiTheme}, {"fontScale", state.preferences.fontScale},
         {"dataDirectory", state.dataDirectory}, {"wallpaperDirectory", state.wallpaperDirectory},
         {"busy", state.busy}, {"error", state.error}}.dump(-1, ' ', true);
     return {json.begin(), json.end()};

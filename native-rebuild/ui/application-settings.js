@@ -1,14 +1,16 @@
 import {titlebarBackIcon} from './dom.js';
 import {syncSettingsControlBusy,syncSettingsPending} from './settings-frame.js';
-import {validApplicationSettingsState} from './settings-account-protocol.js';
+import {applicationFontScale,applicationThemes,validApplicationSettingsCommand,validApplicationSettingsState} from './settings-account-protocol.js';
 import {DIAGNOSTICS_ENABLED} from './diagnostics.js';
-import {settingsRange} from './settings-range.js';
+import {settingsRange,syncSettingsRange} from './settings-range.js';
 import {mountInterfaceScaleControl} from './interface-scale-control.js';
 import {localizeChinese} from './localization.js';
 
 export {validApplicationSettingsState as isApplicationSettingsSnapshot};
 
 const sections=['general',...(DIAGNOSTICS_ENABLED?['diagnostics']:[]),'about'];
+const fontScaleId='application-font-scale';
+const defaultTheme='dark-violet';
 const text={
   'zh-CN':{
     settings:'设置',categories:'设置分类',back:'返回',general:'通用',user:'用户设置',autostart:'开机启动',updateReminders:'更新提醒',diagnostics:'诊断与维护',support:'问题反馈',about:'关于',agreement:'用户协议',
@@ -21,6 +23,7 @@ const text={
     supportDone:'已保存到桌面：{file}，请把这个文件发给我们。',supportFailed:'生成失败：{error}',supportUnavailable:'当前无法生成诊断报告。',
     language:'语言',languageDescription:'选择界面显示语言。',balancedMode:'均衡模式',
     interfaceScale:'界面缩放',interfaceScaleRatio:'缩放比例',
+    fontScale:'字体大小',theme:'主题',themeLight:'浅色',themeDark:'深色',
     interfaceScaleDescription:'等比例调整管理界面的窗口、文字和控件大小，默认 75%。',
     balancedDescription:'动态壁纸以 30 fps 播放；使用其他软件时停止播放器释放资源，回到桌面后恢复。',autostartLabel:'开机时自动启动本地桌面',
     dataFolder:'用户数据目录',dataFolderDescription:'待办和设置保存在这里。目录更改在下次启动时生效。',
@@ -60,6 +63,7 @@ const text={
     supportDone:'Saved to your desktop: {file}. Please send this file to us.',supportFailed:'Could not create the report: {error}',supportUnavailable:'The diagnostic report is not available right now.',
     language:'Language',languageDescription:'Choose the display language for Local Desktop.',balancedMode:'Balanced mode',
     interfaceScale:'Interface scale',interfaceScaleRatio:'Scale',
+    fontScale:'Font size',theme:'Theme',themeLight:'Light',themeDark:'Dark',
     interfaceScaleDescription:'Scale the manager window, text and controls together. Default: 75%.',
     balancedDescription:'Play video wallpapers at 30 fps. Release the player while other apps are active and resume on the desktop.',autostartLabel:'Start Local Desktop with Windows',
     dataFolder:'User data folder',dataFolderDescription:'Your to-dos and settings are stored here. A folder change takes effect at the next launch.',
@@ -148,6 +152,11 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
     <div class="application-settings__field" data-interface-scale-control>
     <div class="application-settings__label" data-settings-text="interfaceScale"></div>
     ${settingsRange('application-interface-scale','缩放比例',75,50,75,'%',true,'app-settings','interfaceScale')}</div>
+    <div class="application-settings__field">
+    ${settingsRange(fontScaleId,'字体大小',applicationFontScale.initial,applicationFontScale.min,applicationFontScale.max,'%',true,'app-settings','fontScale')}</div>
+    <div class="application-settings__field"><div class="application-settings__label" id="application-theme-label" data-settings-text="theme"></div>
+    <div class="island-appearance__segments application-settings__theme-options" role="group" aria-labelledby="application-theme-label">
+    ${applicationThemes.map((theme,index)=>`<button type="button" data-setting-theme="${theme}" aria-pressed="${theme===defaultTheme}" disabled data-settings-text="${index===0?'themeLight':'themeDark'}"></button>`).join('')}</div></div>
     <div class="application-settings__field"><label class="application-settings__switch-row"><span class="application-settings__label" data-settings-text="balancedMode"></span>
     <input type="checkbox" role="switch" data-setting="balancedMode"></label></div>
     <div class="application-settings__field"><div class="application-settings__label" data-settings-text="dataFolder"></div>
@@ -193,7 +202,8 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
   host.replaceChildren(root);
   const $=selector=>root.querySelector(selector),panels=[...root.querySelectorAll('[data-settings-panel]')];
   let state={revision:-1,language:'zh-CN',balancedMode:true,autostart:true,busy:false,error:''};
-  let confirmed={language:'zh-CN',balancedMode:true,autostart:true,interfaceScale:75};
+  let confirmed={language:'zh-CN',balancedMode:true,autostart:true,interfaceScale:75,
+    fontScale:applicationFontScale.initial,uiTheme:defaultTheme};
   let section='general',pending=null,localError='',localNotice='',disposed=false,requested=false,
     displayLanguage='zh-CN',pendingDiagnosticClear=null;
   const scroll=new Map();
@@ -228,6 +238,19 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
     });
     const busy=state.busy || !!pending || state.revision<0;
     interfaceScale.sync(effective('interfaceScale'),busy,t.interfaceScaleRatio);
+    syncSettingsRange(root,fontScaleId,effective('fontScale'),applicationFontScale.min,applicationFontScale.max,'%',busy);
+    const fontSlider=$(`#${fontScaleId}`);
+    $(`label[for="${fontScaleId}"]`).textContent=t.fontScale;
+    fontSlider.setAttribute('aria-label',t.fontScale);
+    $(`#${fontScaleId}-number`).setAttribute('aria-label',t.fontScale);
+    const theme=effective('uiTheme');
+    root.querySelectorAll('[data-setting-theme]').forEach(button=>{
+      button.setAttribute('aria-pressed',String(button.dataset.settingTheme===theme));
+      syncSettingsControlBusy(button,busy);
+    });
+    // These preferences affect the manager even while the settings page is hidden.
+    doc.documentElement.dataset.uiTheme=theme;
+    doc.documentElement.style.setProperty('--app-font-scale',String(effective('fontScale')/100));
     // 两个目录只读显示：数据目录固定，壁纸目录由宿主解析后下发。
     $('[data-settings-path="data"]').textContent=state.dataDirectory || '—';
     $('[data-settings-path="wallpaper"]').textContent=state.wallpaperDirectory || '—';
@@ -377,7 +400,8 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
     state={...message};
     // settled 快照始终携带 native 已确认值；回滚失败也必须显示实际值，不能捏造恢复成功。
     if(!message.busy)confirmed={language:message.language,balancedMode:message.balancedMode,
-      autostart:message.autostart,interfaceScale:message.interfaceScale??75};
+      autostart:message.autostart,interfaceScale:message.interfaceScale??75,
+      fontScale:message.fontScale??applicationFontScale.initial,uiTheme:message.uiTheme??defaultTheme};
     if(pending && !message.busy && message.revision>pending.revision)pending=null;
     localError='';sync();
     return true;
@@ -393,6 +417,9 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
       return;
     }
     if(button.dataset.settingsSection) {render(button.dataset.settingsSection);return;}
+    if(button.dataset.settingTheme && button.getAttribute('aria-pressed')!=='true'){
+      request('uiTheme',{value:button.dataset.settingTheme});return;
+    }
     if(button.dataset.settingsAction && !button.disabled && button.getAttribute('aria-disabled')!=='true')
       request(button.dataset.settingsAction);
     if(button.dataset.supportAction) {
@@ -495,6 +522,10 @@ export function mountApplicationSettings(host,{bridge,onBack=()=>{},onLanguage=(
   render();
   return {
     render,handleMessage,hide,requestSnapshot,
+    setFontScale(value) {
+      if(!validApplicationSettingsCommand('fontScale',{value}))return false;
+      return request('fontScale',{value});
+    },
     show(nextSection='general') {
       if(disposed)return null;
       render(nextSection);root.hidden=false;

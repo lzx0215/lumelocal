@@ -11,8 +11,7 @@
 #include <vector>
 
 namespace lume::platform::windows {
-// Looks the user chooses. iconScale zooms the whole Dock (icons, bar, gaps)
-// uniformly; 100 is the standard size.
+// User-selected appearance. Application icons and system controls scale independently.
 struct DockAppearance {
     bool frosted = false;
     bool transparent = false;  // no glass: only the icons are drawn
@@ -26,6 +25,8 @@ struct DockAppearance {
     int bottomOffset = dock::DefaultBottomOffset;
     dock::Edge edge = dock::Edge::Bottom;
     int iconSpacing = dock::DefaultIconSpacing;
+    int controlIconScale = dock::DefaultControlIconScale;
+    int controlIconSpacing = dock::DefaultControlIconSpacing;
     std::optional<DisplayMonitor> monitor;
     bool animation = false;
     bool fixed = false;

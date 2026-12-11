@@ -33,7 +33,9 @@ inline constexpr int DefaultAnimationDurationMs = 400;
 inline constexpr int DefaultReflectionRatio = 50, DefaultReflectionTransparency = 50;
 inline constexpr int MinPosition = 0, MaxPosition = 100, DefaultPosition = 50;
 inline constexpr int MinBottomOffset = 0, MaxBottomOffset = 160, DefaultBottomOffset = 0;
-inline constexpr int MinIconSpacing = 4, MaxIconSpacing = 24, DefaultIconSpacing = 10;
+inline constexpr int MinIconSpacing = 4, MaxIconSpacing = 64, DefaultIconSpacing = 10;
+inline constexpr int MinControlIconScale = 50, MaxControlIconScale = 120, DefaultControlIconScale = 100;
+inline constexpr int MinControlIconSpacing = 4, MaxControlIconSpacing = 64, DefaultControlIconSpacing = 10;
 inline constexpr int MinLaunchpadScale=60,MaxLaunchpadScale=140,DefaultLaunchpadScale=100;
 inline constexpr int MinLaunchpadIconScale=50,MaxLaunchpadIconScale=120,DefaultLaunchpadIconScale=100;
 inline constexpr unsigned DefaultSummonShortcutCode=2093; // Win+Insert
@@ -59,6 +61,8 @@ bool ValidPositionMode(int);
 bool ValidPositionOffset(int);
 bool ValidBottomOffset(int);
 bool ValidIconSpacing(int);
+bool ValidControlIconScale(int);
+bool ValidControlIconSpacing(int);
 bool ValidSummonShortcut(unsigned) noexcept;
 bool ValidLumePosition(int, std::size_t pinnedCount);
 struct Collection {
@@ -92,6 +96,8 @@ struct Preferences {
     int positionOffset = DefaultPositionOffset; // percentage of the half-width toward center
     int bottomOffset = DefaultBottomOffset;  // extra distance above the default bottom margin, in DIPs
     int iconSpacing = DefaultIconSpacing;  // DIPs before iconScale is applied
+    int controlIconScale = DefaultControlIconScale;
+    int controlIconSpacing = DefaultControlIconSpacing;
     int launchpadScale=DefaultLaunchpadScale;
     int launchpadIconScale=DefaultLaunchpadIconScale;
     bool launchpadMaximized = false;      // the launchpad fills the work area above the Dock

@@ -153,14 +153,14 @@ int OrganizerDragScenario() {
     std::cout << "organizer to Dock target and ordinary-icon pin route passed\n";
     return 0;
 }
-int IsolatedOrganizerDrag() {
-    const auto name = L"LumeOrganizerDockDrag-" + std::to_wstring(GetCurrentProcessId());
+int RunOnPrivateDesktop(std::wstring_view scenario) {
+    const auto name = L"LumeDockWindowTest-" + std::to_wstring(GetCurrentProcessId());
     HDESK desktop = CreateDesktopW(name.c_str(), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-    Check(desktop != nullptr, "create private organizer-to-Dock test desktop");
+    Check(desktop != nullptr, "create a private Dock test desktop");
     if (!desktop) return 1;
     wchar_t executable[32768]{};
-    Check(GetModuleFileNameW(nullptr, executable, 32768) != 0, "find drag fixture executable");
-    std::wstring command = std::wstring(L"\"") + executable + L"\" --organizer-drag-scenario";
+    Check(GetModuleFileNameW(nullptr, executable, 32768) != 0, "find Dock fixture executable");
+    std::wstring command = std::wstring(L"\"") + executable + L"\" " + std::wstring(scenario);
     std::wstring location = std::wstring(L"WinSta0\\") + name;
     STARTUPINFOW startup{}; startup.cb = sizeof(startup); startup.lpDesktop = location.data();
     startup.dwFlags = STARTF_USESTDHANDLES;
@@ -173,18 +173,18 @@ int IsolatedOrganizerDrag() {
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     const bool bounded = job && SetInformationJobObject(job, JobObjectExtendedLimitInformation,
                                                        &limits, sizeof(limits));
-    Check(bounded, "bound the private drag fixture process");
+    Check(bounded, "bound the private Dock fixture process");
     const bool started = bounded && CreateProcessW(executable, command.data(), nullptr, nullptr, TRUE,
         CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child);
-    Check(started, "start organizer drag on its private desktop");
+    Check(started, "start the fixture on its private desktop");
     DWORD code = 1;
     if (started) {
         const bool assigned = AssignProcessToJobObject(job, child.hProcess) != FALSE;
-        Check(assigned, "assign organizer drag fixture lifetime");
+        Check(assigned, "assign the private Dock fixture lifetime");
         if (assigned) {
             ResumeThread(child.hThread);
             const bool finished = WaitForSingleObject(child.hProcess, 15000) == WAIT_OBJECT_0;
-            Check(finished, "private organizer drag fixture completes in time");
+            Check(finished, "private Dock fixture completes in time");
             if (finished) GetExitCodeProcess(child.hProcess, &code);
         }
         CloseHandle(child.hThread); CloseHandle(child.hProcess);
@@ -193,13 +193,267 @@ int IsolatedOrganizerDrag() {
     CloseDesktop(desktop);
     return failures ? 1 : static_cast<int>(code);
 }
+
+void CheckCrowdedIconSpacing() {
+    std::size_t activated = DockWindow::None;
+    DockWindowPorts ports;
+    ports.simulateAppBar = true;
+    ports.activate = [&](std::size_t index) { activated = index; };
+    DockWindow dock(GetModuleHandleW(nullptr), std::move(ports));
+    std::vector<Item> items{{Kind::Launchpad, {}, "Launchpad", false}};
+    for (std::size_t i = 0; i < 11; ++i)
+        items.push_back({Kind::Pinned, "C:\\Apps\\app" + std::to_string(i) + ".exe", "App", false, i});
+    items.push_back({Kind::SystemTray, std::string(lume::dock::ControlWifi), "Wi-Fi", false});
+    items.push_back({Kind::SystemTray, std::string(lume::dock::ControlDesktop), "Desktop", false});
+
+    const RECT narrowMonitor{0, 0, 1280, 800};
+    DockAppearance look;
+    look.fixed = true;
+    look.transparent = true;
+    look.iconScale = 60;
+    look.monitor = DisplayMonitor{L"Test monitor", narrowMonitor, narrowMonitor, true};
+    for (const auto edge : {lume::dock::Edge::Bottom, lume::dock::Edge::Left}) {
+        look.edge = edge;
+        look.iconScale = 60;
+        look.controlIconScale = 65;
+        look.controlIconSpacing = 10;
+        const bool vertical = lume::dock::Vertical(edge);
+        const auto gapBetween = [vertical](const RECT& first, const RECT& second) {
+            return vertical ? second.top - first.bottom : second.left - first.right;
+        };
+        const auto appGap = [&] { return gapBetween(dock.IconBounds(items.size() - 4), dock.IconBounds(items.size() - 3)); };
+        look.iconSpacing = lume::dock::MinIconSpacing;
+        Check(dock.Show(items, look), "crowded fixed Dock fits at minimum icon spacing");
+        SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+        Pump(400);
+        const auto firstControl = dock.IconBounds(items.size() - 2);
+        const auto lastControl = dock.IconBounds(items.size() - 1);
+        const LONG compactAppGap = appGap();
+
+        look.iconSpacing = lume::dock::MaxIconSpacing;
+        Check(dock.Show(items, look), "crowded fixed Dock fits at maximum icon spacing");
+        SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+        Pump(400);
+        const auto spacedFirstControl = dock.IconBounds(items.size() - 2);
+        const auto spacedLastControl = dock.IconBounds(items.size() - 1);
+        Check(EqualRect(&firstControl, &spacedFirstControl) && EqualRect(&lastControl, &spacedLastControl),
+              "system controls keep their spacing, size, and edge position on either axis");
+        Check(appGap() >= compactAppGap && (vertical || appGap() > compactAppGap),
+              "more spacing spreads apps out when the work area has room");
+        Check(gapBetween(dock.IconBounds(items.size() - 3), spacedFirstControl) > 0,
+              "the system controls stay clear of the apps on either axis");
+
+        POINT click{vertical ? (firstControl.left + firstControl.right) / 2 : firstControl.left + 1,
+                    vertical ? firstControl.top + 1 : (firstControl.top + firstControl.bottom) / 2};
+        ScreenToClient(dock.Handle(), &click);
+        activated = DockWindow::None;
+        SendMessageW(dock.Handle(), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(click.x, click.y));
+        SendMessageW(dock.Handle(), WM_LBUTTONUP, 0, MAKELPARAM(click.x, click.y));
+        Check(activated == items.size() - 2, "the system control remains clickable next to the apps");
+
+        const auto length = [vertical](const RECT& r) { return vertical ? r.bottom - r.top : r.right - r.left; };
+        const auto end = [vertical](const RECT& r) { return vertical ? r.bottom : r.right; };
+        const auto settle = [&] {
+            SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+            Pump(450);
+        };
+        look.iconSpacing = lume::dock::MinIconSpacing;
+        Check(dock.Show(items, look), "restore compact app gaps for the control adjustments");
+        settle();
+        const LONG appSize = length(dock.IconBounds(items.size() - 3));
+
+        look.controlIconSpacing = 35;
+        Check(dock.Show(items, look), "change the control spacing independently");
+        settle();
+        const auto fartherFirst = dock.IconBounds(items.size() - 2), fartherLast = dock.IconBounds(items.size() - 1);
+        Check(gapBetween(fartherFirst, fartherLast) > gapBetween(firstControl, lastControl) &&
+              length(fartherLast) == length(lastControl) && std::abs(end(fartherLast) - end(lastControl)) <= 1 &&
+              std::abs(length(dock.IconBounds(items.size() - 3)) - appSize) <= 1,
+              "control spacing changes only the control gap and keeps the outer edge anchored");
+
+        look.controlIconScale = 105;
+        Check(dock.Show(items, look), "change the control size independently");
+        settle();
+        const auto largerLast = dock.IconBounds(items.size() - 1);
+        Check(length(largerLast) > length(fartherLast) && std::abs(end(largerLast) - end(fartherLast)) <= 1 &&
+              std::abs(length(dock.IconBounds(items.size() - 3)) - appSize) <= 1,
+              "control resizing keeps the app size and the control edge fixed");
+
+        look.iconScale = 75;
+        Check(dock.Show(items, look), "change app size with the new control settings");
+        settle();
+        const auto controlAfterAppZoom = dock.IconBounds(items.size() - 1);
+        Check(std::abs(length(controlAfterAppZoom) - length(largerLast)) <= 1 &&
+              std::abs(end(controlAfterAppZoom) - end(largerLast)) <= 1,
+              "changing app zoom leaves the resized controls at the same size and end position");
+    }
+
+    items.resize(6);
+    for (const auto control : {lume::dock::ControlWifi, lume::dock::ControlBluetooth, lume::dock::ControlHotspot,
+                               lume::dock::ControlAirplane, lume::dock::ControlVolume, lume::dock::ControlBrightness,
+                               lume::dock::ControlTray, lume::dock::ControlSettings, lume::dock::ControlDesktop})
+        items.push_back({Kind::SystemTray, std::string(control), "Control", false});
+    look.iconScale = lume::dock::MaxIconScale;
+    look.iconSpacing = lume::dock::MaxIconSpacing;
+    look.controlIconScale = 100;
+    look.controlIconSpacing = 10;
+    Check(dock.Show(items, look), "crowded vertical Dock shows all nine controls");
+    SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+    Pump(450);
+    SendMessageW(dock.Handle(), WM_MOUSEMOVE, 0, IconAt(dock, 3));
+    Pump(450);
+    Check(dock.ScaleOf(3) > 1.4f && dock.IconBounds(5).bottom <= dock.IconBounds(6).top,
+          "magnified apps stay clear of the nine system controls on a short edge");
+}
+void CheckFixedHoverResize() {
+    DockWindowPorts ports;
+    ports.simulateAppBar = true;
+    ports.publishSlots = false;
+    DockWindow dock(GetModuleHandleW(nullptr), std::move(ports));
+    const std::vector<Item> items{{Kind::Pinned, "C:\\Apps\\app.exe", "App", true}};
+    const RECT monitor{0, 0, 1920, 1080};
+    DockAppearance look;
+    look.fixed = true;
+    look.monitor = DisplayMonitor{L"Test monitor", monitor, monitor, true};
+    for (const auto edge : {lume::dock::Edge::Bottom, lume::dock::Edge::Top,
+                           lume::dock::Edge::Left, lume::dock::Edge::Right}) {
+        look.edge = edge;
+        look.iconScale = 60;
+        Check(dock.Show(items, look), "fixed Dock starts with smaller icons");
+        SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+        Pump(350);
+        const RECT smaller = dock.IconBounds(0);
+
+        look.iconScale = 115;
+        Check(dock.Show(items, look), "fixed Dock applies a larger icon size");
+        SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+        Pump(350);
+        const RECT resting = dock.IconBounds(0);
+        Check(resting.right - resting.left > smaller.right - smaller.left,
+              "changing the icon size enlarges the actual fixed Dock icon");
+
+        SendMessageW(dock.Handle(), WM_MOUSEMOVE, 0, IconAt(dock, 0));
+        Pump(450);
+        const RECT hovered = dock.IconBounds(0), strip = dock.ReservedBounds();
+        Check(dock.ScaleOf(0) > 1.4f, "fixed Dock keeps the full hover magnification after resizing");
+        Check(hovered.left >= strip.left && hovered.top >= strip.top &&
+              hovered.right <= strip.right && hovered.bottom <= strip.bottom,
+              "the entire magnified icon remains inside the fixed Dock reservation on every edge");
+        RECT expectedBackdrop = strip;
+        switch (edge) {
+        case lume::dock::Edge::Top: expectedBackdrop.bottom += 2; break;
+        case lume::dock::Edge::Left: expectedBackdrop.right += 2; break;
+        case lume::dock::Edge::Right: expectedBackdrop.left -= 2; break;
+        default: expectedBackdrop.top -= 2; break;
+        }
+        const RECT backdrop = dock.ScreenBounds();
+        Check(EqualRect(&backdrop, &expectedBackdrop) &&
+              (GetWindowLongPtrW(dock.BarHandle(), GWL_EXSTYLE) & WS_EX_TRANSPARENT),
+              "only the click-through backdrop extends two pixels toward the work area");
+        SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+    }
+    look.transparent = true;
+    Check(dock.Show(items, look), "fixed Dock supports a transparent backdrop");
+    const RECT transparentBackdrop = dock.ScreenBounds(), reserved = dock.ReservedBounds();
+    Check(EqualRect(&transparentBackdrop, &reserved), "transparent backdrop needs no additional pixels");
+}
+
+void CheckFixedContextHit() {
+    std::size_t receivedItem = DockWindow::None;
+    POINT receivedPoint{};
+    unsigned receivedClicks = 0;
+    DockWindowPorts ports;
+    ports.simulateAppBar = true;
+    ports.publishSlots = false;
+    ports.context = [&](std::size_t index, POINT screen) {
+        receivedItem = index;
+        receivedPoint = screen;
+        ++receivedClicks;
+    };
+    DockWindow dock(GetModuleHandleW(nullptr), std::move(ports));
+    const std::vector<Item> items{{Kind::Pinned, "C:\\Apps\\a.exe", "A", true},
+                                  {Kind::Pinned, "C:\\Apps\\b.exe", "B", true}};
+    const RECT monitor{64, 64, 1024, 704};
+    DockAppearance look;
+    look.fixed = true;
+    look.iconSpacing = lume::dock::MaxIconSpacing;
+    look.monitor = DisplayMonitor{L"Test monitor", monitor, monitor, true};
+
+    const auto click = [&](POINT screen, std::size_t expected) {
+        // Ask Windows which HWND receives the actual screen point before
+        // dispatching a test message there. Sending directly to the icon HWND
+        // would miss broken layered-window hit coverage.
+        const HWND target = WindowFromPoint(screen);
+        Check(target == dock.Handle(), "the reserved strip routes right clicks to the icon layer");
+        if (target != dock.Handle()) return;
+        POINT client = screen;
+        ScreenToClient(target, &client);
+        const auto clicks = receivedClicks;
+        SendMessageW(target, WM_RBUTTONUP, 0, MAKELPARAM(client.x, client.y));
+        Check(receivedClicks == clicks + 1 && receivedItem == expected &&
+              receivedPoint.x == screen.x && receivedPoint.y == screen.y,
+              "the context action receives the expected item and physical screen point");
+    };
+
+    for (bool transparent : {false, true}) {
+        look.transparent = transparent;
+        for (const auto edge : {lume::dock::Edge::Bottom, lume::dock::Edge::Top,
+                               lume::dock::Edge::Left, lume::dock::Edge::Right}) {
+            look.edge = edge;
+            Check(dock.Show(items, look), "show fixed Dock for the context hit fixture");
+            SendMessageW(dock.Handle(), WM_MOUSELEAVE, 0, 0);
+            Pump(180);
+            const auto strip = dock.ReservedBounds();
+            const auto icon = dock.IconBounds(0);
+            const auto next = dock.IconBounds(1);
+            const bool vertical = lume::dock::Vertical(edge);
+            const auto point = [vertical](LONG along, LONG cross) {
+                return vertical ? POINT{cross, along} : POINT{along, cross};
+            };
+            const LONG begin = vertical ? strip.top : strip.left;
+            const LONG end = vertical ? strip.bottom : strip.right;
+            const LONG cross = vertical ? (icon.left + icon.right) / 2 : (icon.top + icon.bottom) / 2;
+            const LONG afterIcon = vertical ? icon.bottom : icon.right;
+            const LONG beforeNext = vertical ? next.top : next.left;
+            Check(afterIcon + 1 < beforeNext, "the test has a physical gap between icons");
+            click(point(begin, cross), DockWindow::None);
+            click(point(end - 1, cross), DockWindow::None);
+            click(point(afterIcon + 1, cross), DockWindow::None);
+            click({(icon.left + icon.right) / 2, (icon.top + icon.bottom) / 2}, 0);
+
+            // The first work-area pixel is outside the AppBar reservation,
+            // even when the opaque backing covers it to close a visual seam.
+            const LONG outside = edge == lume::dock::Edge::Bottom ? strip.top - 1 :
+                                 edge == lume::dock::Edge::Right ? strip.left - 1 :
+                                 vertical ? strip.right : strip.bottom;
+            const HWND target = WindowFromPoint(point(begin + 1, outside));
+            Check(target != dock.Handle() && target != dock.BarHandle(), "the backdrop overlap stays click-through");
+        }
+    }
+}
 }  // namespace
 int main(int argc, char** argv) {
-    if (argc == 2 && std::string_view(argv[1]) == "--organizer-drag-only") return IsolatedOrganizerDrag();
+    if (argc == 2 && std::string_view(argv[1]) == "--organizer-drag-only") return RunOnPrivateDesktop(L"--organizer-drag-scenario");
     if (argc == 2 && std::string_view(argv[1]) == "--organizer-drag-scenario") return OrganizerDragScenario();
+    if (argc == 2 && std::string_view(argv[1]) == "--fixed-context-hit-only") return RunOnPrivateDesktop(L"--fixed-context-hit-scenario");
     const bool hoverOnly = argc == 2 && std::string_view(argv[1]) == "--hover-only";
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (argc == 2 && std::string_view(argv[1]) == "--fixed-context-hit-scenario") {
+        CheckFixedContextHit();
+        CoUninitialize();
+        return failures ? 1 : 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--fixed-hover-resize-only") {
+        CheckFixedHoverResize();
+        CoUninitialize();
+        return failures ? 1 : 0;
+    }
+    if (argc == 2 && std::string_view(argv[1]) == "--icon-spacing-only") {
+        CheckCrowdedIconSpacing();
+        CoUninitialize();
+        return failures ? 1 : 0;
+    }
     {   // The Recycle Bin shortcut accepts dropped files; other shortcuts do not.
         using namespace lume::platform::windows;
         const auto bin=ShellLocationShortcut(L"::{645FF040-5081-101B-9F08-00AA002F954E}");
@@ -948,23 +1202,24 @@ int main(int argc, char** argv) {
         const auto clamped = DockAppBar::ClampStrip(mon, lume::dock::Edge::Bottom, 900);
         Check(clamped.bottom - clamped.top == 360, "ClampStrip caps thickness to one third of monitor span");
 
-        DockWindow fixedDock(GetModuleHandleW(nullptr), {
-            {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, true
-        });
+        std::size_t activatedControl = DockWindow::None;
+        DockWindowPorts ports;
+        ports.simulateAppBar = true;
+        ports.activate = [&](std::size_t index) { activatedControl = index; };
+        DockWindow fixedDock(GetModuleHandleW(nullptr), std::move(ports));
         for (const auto edge : {lume::dock::Edge::Bottom, lume::dock::Edge::Top, lume::dock::Edge::Left, lume::dock::Edge::Right}) {
             DockAppearance look;
             look.fixed = true;
             look.edge = edge;
-            look.transparent = true;
+            look.bottomOffset = 16;
             Check(fixedDock.Show(items, look), "fixed Dock shows on edge");
             Check(fixedDock.AppBarActive(), "fixed Dock activates simulated AppBar");
             const RECT reserved = fixedDock.ReservedBounds();
             const RECT barRect = fixedDock.ScreenBounds();
             Check(!IsRectEmpty(&reserved) && !IsRectEmpty(&barRect), "fixed Dock has valid reserved and bar rects");
-            if (lume::dock::Vertical(edge))
-                Check(barRect.left >= reserved.left && barRect.right <= reserved.right, "vertical fixed bar fits in reserved strip");
-            else
-                Check(barRect.top >= reserved.top && barRect.bottom <= reserved.bottom, "horizontal fixed bar fits in reserved strip");
+            RECT coveredStrip{};
+            Check(IntersectRect(&coveredStrip, &barRect, &reserved) && EqualRect(&coveredStrip, &reserved),
+                  "fixed Dock surface covers the entire reserved strip");
         }
         DockAppearance unfixed;
         unfixed.fixed = false;
@@ -997,8 +1252,19 @@ int main(int argc, char** argv) {
         Check(centerTile.left < barMid && fixedDock.IconBounds(5).right > barMid,
               "program icons are centered around the middle of the bar");
 
+        POINT rightControl{(rightTile.left + rightTile.right) / 2, (rightTile.top + rightTile.bottom) / 2};
+        ScreenToClient(fixedDock.Handle(), &rightControl);
+        const auto controlClick = MAKELPARAM(rightControl.x, rightControl.y);
+        SendMessageW(fixedDock.Handle(), WM_LBUTTONDOWN, MK_LBUTTON, controlClick);
+        auto refreshedItems = threeZoneItems;
+        refreshedItems.insert(refreshedItems.begin() + 6, {Kind::Running, "C:\\Apps\\e.exe", "E", true});
+        Check(fixedDock.Show(refreshedItems, threeZoneLook), "refresh programs while pressing a control");
+        SendMessageW(fixedDock.Handle(), WM_LBUTTONUP, 0, controlClick);
+        Check(activatedControl == 9, "right control still activates after a Dock refresh changes its index");
+
         fixedDock.Stop();
     }
+    CheckFixedHoverResize();
 
     CoUninitialize();
     if (failures) return 1;

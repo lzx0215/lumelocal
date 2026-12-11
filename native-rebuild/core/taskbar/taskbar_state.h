@@ -5,15 +5,19 @@
 
 namespace lume::taskbar {
 enum class HideBehavior { AutoHide, FullyHidden };
+enum class BackgroundStyle { Transparent, Tinted, Frosted };
+const char* BackgroundStyleName(BackgroundStyle);
 struct Preferences {
     bool enabled = false;
     bool transparentTaskbar = true;
     bool autoHideTaskbar = false;
     HideBehavior hideBehavior = HideBehavior::AutoHide;
+    BackgroundStyle backgroundStyle = BackgroundStyle::Transparent;
 };
 inline bool operator==(const Preferences& a, const Preferences& b) {
     return a.enabled == b.enabled && a.transparentTaskbar == b.transparentTaskbar &&
-           a.autoHideTaskbar == b.autoHideTaskbar && a.hideBehavior == b.hideBehavior;
+           a.autoHideTaskbar == b.autoHideTaskbar && a.hideBehavior == b.hideBehavior &&
+           a.backgroundStyle == b.backgroundStyle;
 }
 enum class Mode { Unknown, Classic, Windows11X64, Windows11Arm64 };
 enum class Error {

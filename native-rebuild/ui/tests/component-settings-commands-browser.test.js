@@ -85,3 +85,92 @@ test('calendar Style 4 routes all materials and restores its own defaults after 
     assert.deepEqual(fixture.report.errors,[]);
   } finally {await fixture.context.close();await harness.close();}
 });
+
+test('Windows taskbar background choices send native requests and reflect the acknowledged style',{
+  skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:30000,
+},async()=>{
+  const output=fileURLToPath(new URL('../../../build-artifacts/taskbar-background/browser/',import.meta.url));
+  const harness=await createBrowserHarness(output);
+  try {
+    const page=await harness.browser.newPage({viewport:{width:1536,height:864}});
+    const errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await page.addInitScript(()=>{
+      const listeners=new Set();
+      const commands=[];
+      const receive=data=>listeners.forEach(listener=>listener({data}));
+      window.taskbarFixture={commands,receive};
+      window.chrome={webview:{
+        addEventListener(_,listener){listeners.add(listener);},
+        removeEventListener(_,listener){listeners.delete(listener);},
+        postMessage(command){commands.push(command);},
+      }};
+    });
+    await page.goto(harness.origin);
+    await page.waitForFunction(()=>window.taskbarFixture?.commands.includes('v1|ready'));
+    const snapshot={version:1,type:'taskbar-state',enabled:true,running:true,
+      transparentTaskbar:true,backgroundStyle:'transparent',autoHideTaskbar:false,hideBehavior:'auto-hide',
+      applying:false,pendingRecovery:false,taskbars:1,mode:'windows11-x64',error:'',loadStatus:'loaded',
+      effectStatus:'applied',revision:1};
+    const receive=(fields={})=>page.evaluate(message=>taskbarFixture.receive(message),{...snapshot,...fields});
+    const writes=()=>page.evaluate(()=>taskbarFixture.commands.filter(command=>typeof command==='string'&&command.startsWith('v1|taskbar|')));
+    const card=page.locator('[data-action="taskbar-toggle"]'),open=page.locator('[data-open="taskbar"]');
+    const hiding=page.locator('[data-action="taskbar-autoHide"]'),appearance=page.locator('[data-action="taskbar-transparent"]');
+    await receive({enabled:false,running:false,autoHideTaskbar:true,hideBehavior:'fully-hidden',effectStatus:'inactive'});
+    await page.locator('[data-view="desktopBeauty"]').click();
+    assert.equal(await card.getAttribute('aria-checked'),'false');
+    await open.click();
+    assert.equal(await appearance.getAttribute('aria-checked'),'false');
+    assert.equal(await hiding.getAttribute('aria-checked'),'false','disabled legacy preferences must not appear active');
+    assert.equal(await page.locator('[data-taskbar-hide-behavior]').isVisible(),false);
+    await page.locator('[data-action="back"]').click();
+    assert.deepEqual(await writes(),[],'opening and leaving settings must not change taskbar state');
+    await card.click();
+    assert.deepEqual(await writes(),['v1|taskbar|transparent|true']);
+    ++snapshot.revision;
+    await receive();
+    await open.click();
+    assert.equal(await hiding.getAttribute('aria-checked'),'false','enabling the background must not enable hiding');
+    const background=page.locator('#taskbar-background-style');
+    assert.match(await background.textContent(),/全透明/);
+    for(const [style,label] of [['tinted','半透明'],['frosted','磨砂']]) {
+      await background.click();
+      await page.locator(`[data-select-owner="taskbar-background-style"][data-select-value="${style}"]`).click();
+      assert.equal(await page.evaluate(()=>taskbarFixture.commands.at(-1)),`v1|taskbar|backgroundStyle|${style}`);
+      assert.equal(await background.getAttribute('aria-disabled'),'true');
+      ++snapshot.revision;
+      await receive({backgroundStyle:style});
+      assert.match(await background.textContent(),new RegExp(label));
+      assert.equal(await background.getAttribute('aria-disabled'),'false');
+    }
+    await hiding.click();
+    Object.assign(snapshot,{autoHideTaskbar:true,hideApplied:true,effectiveAutoHide:true,backgroundStyle:'frosted'});
+    ++snapshot.revision;
+    await receive();
+    await page.locator('#taskbar-hide-behavior').click();
+    await page.locator('[data-select-owner="taskbar-hide-behavior"][data-select-value="fully-hidden"]').click();
+    Object.assign(snapshot,{hideBehavior:'fully-hidden',fullyHidden:true});
+    ++snapshot.revision;
+    await receive();
+    await page.locator('[data-action="back"]').click();
+    await card.click();
+    assert.equal((await writes()).at(-1),'v1|taskbar|transparent|false');
+    Object.assign(snapshot,{transparentTaskbar:false,effectStatus:'inactive'});
+    ++snapshot.revision;
+    await receive();
+    assert.equal(await card.getAttribute('aria-checked'),'false','hide-only mode keeps the background switch off');
+    await open.click();
+    assert.equal(await hiding.getAttribute('aria-checked'),'true');
+    assert.equal(await appearance.getAttribute('aria-checked'),'false');
+    assert.match(await page.locator('#taskbar-hide-behavior').textContent(),/完全隐藏/);
+    assert.equal(await background.isEnabled(),false);
+    await hiding.click();
+    await receive({enabled:false,running:false,autoHideTaskbar:false,hideApplied:false,effectiveAutoHide:false,fullyHidden:false,
+      revision:snapshot.revision+1});
+    assert.equal(await appearance.getAttribute('aria-checked'),'false','turning off hiding leaves the background alone');
+    assert.deepEqual(await writes(),['v1|taskbar|transparent|true','v1|taskbar|backgroundStyle|tinted',
+      'v1|taskbar|backgroundStyle|frosted','v1|taskbar|autoHide|true','v1|taskbar|hideBehavior|fully-hidden',
+      'v1|taskbar|transparent|false','v1|taskbar|autoHide|false']);
+    assert.deepEqual(errors,[]);
+  } finally {await harness.close();}
+});

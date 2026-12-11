@@ -8,6 +8,64 @@ import {validHostMessage} from '../bridge.js';
 const output=process.env.LUME_ORGANIZER_BROWSER_OUTPUT||fileURLToPath(
   new URL('../../../build-artifacts/organizer-capacity-20261109/browser/',import.meta.url));
 
+test('Edge shows and restores each closed organizer window in place',{
+  skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:60000,
+},async()=>{
+  const harness=await createBrowserHarness(path.join(output,'restore-window'));
+  try {
+    const page=await harness.browser.newPage({viewport:{width:1280,height:720},reducedMotion:'reduce'});
+    const errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    const desktop={id:'default',title:'桌面',count:21,enabled:true,running:true};
+    const added={id:'dbb721d8-c09c-4f6e-a97f-6c39374bc320',title:'新增',count:3,enabled:true,running:true};
+    const visible={version:1,type:'organizer-state',enabled:true,running:true,locked:false,
+      material:'liquid-glass',materialStatus:'inactive',loadStatus:'loaded',error:'',width:420,height:392,
+      result:'snapshot',saved:false,title:desktop.title,count:desktop.count,mode:'expanded',layout:'icons',
+      collections:[desktop,added],instance:1,instances:2,selectedCollectionId:desktop.id};
+    const closed={...visible,title:added.title,count:added.count,instances:1,selectedCollectionId:added.id,
+      collections:[{...desktop,running:false,windowHidden:true},added]};
+    await page.addInitScript(initial=>{
+      const listeners=new Set(),commands=[];
+      const receive=data=>listeners.forEach(listener=>listener({data}));
+      window.organizerRestoreFixture={commands,receive};
+      window.chrome={webview:{
+        addEventListener(_,listener){listeners.add(listener);},
+        removeEventListener(_,listener){listeners.delete(listener);},
+        postMessage(command){
+          commands.push(command);
+          if(command==='v1|ready')queueMicrotask(()=>{
+            receive(initial);receive({version:1,type:'navigate',page:'organizer'});
+          });
+        },
+      }};
+    },visible);
+    await page.goto(harness.origin);
+    const panel=page.locator('[data-settings-scope="organizer"]');
+    await panel.waitFor();
+    const windows=panel.locator('[data-organizer-hidden-windows]');
+    const reopen=windows.locator('[data-organizer-show-collection="default"]');
+    assert.equal(await windows.isVisible(),false);
+    const receive=snapshot=>page.evaluate(data=>organizerRestoreFixture.receive(data),snapshot);
+    await receive(closed);
+    assert.equal(await windows.isVisible(),true);
+    assert.equal(await windows.locator('button').count(),1);
+    assert.equal(await panel.locator('[data-organizer-title]').textContent(),added.title);
+    await reopen.click();
+    assert.deepEqual(await page.evaluate(()=>organizerRestoreFixture.commands.at(-1)),
+      {version:1,scope:'organizer',action:'show-collection',collectionId:'default'});
+    assert.equal(await reopen.isDisabled(),true);
+    await receive({...closed,result:'applied',error:'save'});
+    assert.equal(await reopen.isEnabled(),true);
+    await reopen.click();
+    await receive({...visible,result:'applied',saved:true});
+    assert.equal(await windows.isVisible(),false);
+    assert.equal(await panel.isVisible(),true);
+    assert.deepEqual(errors,[]);
+  } finally {
+    await harness.close();
+  }
+});
+
 test('真实 Edge：收纳开关即时反馈、等待状态、失败回滚与关闭',{
   skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:60000,
 },async()=>{

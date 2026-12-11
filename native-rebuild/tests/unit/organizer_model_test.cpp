@@ -302,6 +302,35 @@ int main(){
             "promoting default after host deletion preserves the module switch");
     }
     {
+        auto boxes=Defaults();const auto secondary=id(502);
+        Expect(CreateCollection(boxes,secondary,u8"新增")==Change::Changed,"independent window fixture");
+        Find(boxes,DefaultCollectionId)->windowHidden=true;
+        std::string text;State reloaded;
+        Expect(Encode(boxes,text)&&Decode(text,reloaded,key)&&Find(reloaded,DefaultCollectionId)->enabled&&
+            Find(reloaded,DefaultCollectionId)->windowHidden&&!Find(reloaded,secondary)->windowHidden,
+            "a hidden host persists without disabling the organizer or hiding any other host");
+        auto document=nlohmann::json::parse(text);
+        Expect(!document["collections"][1].contains("windowHidden"),"omit the visibility field for a normal host");
+        document["collections"][0]["windowHidden"]="true";
+        Expect(!Decode(document.dump(),reloaded,key),"reject non-boolean window visibility");
+        document["collections"][0].erase("windowHidden");
+        Expect(Decode(document.dump(),reloaded,key)&&!Find(reloaded,DefaultCollectionId)->windowHidden,
+            "legacy hosts are visible when the module is enabled");
+
+        Expect(MergeGroup(boxes,DefaultCollectionId,secondary)==Change::Changed&&
+            !Find(boxes,DefaultCollectionId)->windowHidden&&!Find(boxes,secondary)->windowHidden,
+            "a merged tab loses its former window visibility");
+        Find(boxes,secondary)->windowHidden=true;
+        Expect(MoveTab(boxes,DefaultCollectionId,0)==Change::Changed&&
+            Find(boxes,DefaultCollectionId)->windowHidden&&!Find(boxes,secondary)->windowHidden,
+            "window visibility follows the host when the front tab changes");
+        Expect(DetachTab(boxes,DefaultCollectionId,Bounds{0,0,420,392})==Change::Changed&&
+            Find(boxes,secondary)->windowHidden&&!Find(boxes,DefaultCollectionId)->windowHidden,
+            "promoted host keeps the hidden window while the detached box opens");
+        Find(boxes,secondary)->enabled=false;
+        Expect(!PruneClosedEmpty(boxes)&&Find(boxes,secondary),"do not prune an explicitly hidden empty box");
+    }
+    {
         auto desktop=DesktopDefaults();desktop.newEntries.enabled=false;  // The desktop tabs alone, as before the switch.
         Expect(desktop.collections.size()==2&&desktop.collections[0].title==u8"桌面"&&desktop.collections[1].title==u8"文件"&&
             desktop.collections[0].parent.empty()&&desktop.collections[1].parent=="default"&&

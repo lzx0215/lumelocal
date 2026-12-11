@@ -46,9 +46,13 @@ int main() {
           decoded.appearances[0].flags == UINT32_MAX && decoded.ownsCore && decoded.ownsAutoHide &&
           decoded.preferences.autoHideTaskbar, "journal exact roundtrip preserves saved auto-hide on");
     auto legacy = nlohmann::json::parse(text);
+    legacy["version"] = 2; legacy.erase("backgroundStyle");
+    Check(Decode(legacy.dump(), decoded) && decoded.preferences.backgroundStyle == BackgroundStyle::Transparent &&
+          decoded.ownsCore && decoded.ownsAutoHide, "version 2 keeps its recovery journal and defaults to transparent");
     legacy["version"] = 1; legacy.erase("hideBehavior"); legacy.erase("hiddenTaskbars");
     Check(Decode(legacy.dump(), decoded) && decoded.preferences.hideBehavior == HideBehavior::AutoHide &&
-          decoded.hiddenTaskbars.empty() && decoded.ownsAutoHide, "version 1 migrates without losing recovery or changing hiding behavior");
+          decoded.preferences.backgroundStyle == BackgroundStyle::Transparent && decoded.hiddenTaskbars.empty() &&
+          decoded.ownsAutoHide, "version 1 migrates without losing recovery or changing hiding behavior");
     source.preferences.hideBehavior = HideBehavior::FullyHidden;
     Visibility hidden; hidden.window = 77; hidden.process = 22; hidden.processCreated = 9876543210ULL;
     hidden.extendedStyle = 0x800a0; hidden.alpha = 177; hidden.layeredFlags = 3; hidden.colorKey = 123; hidden.visible = false;
@@ -57,6 +61,15 @@ int main() {
           decoded.hiddenTaskbars[0].processCreated == hidden.processCreated && decoded.hiddenTaskbars[0].alpha == 177 &&
           !decoded.hiddenTaskbars[0].visible && decoded.preferences.hideBehavior == HideBehavior::FullyHidden,
           "full-hide behavior and original visibility survive durable roundtrip");
+    for (const auto style : {BackgroundStyle::Tinted, BackgroundStyle::Frosted}) {
+        source.preferences.backgroundStyle = style;
+        Check(Encode(source, text) && Decode(text, decoded) && decoded.preferences == source.preferences &&
+              decoded.hiddenTaskbars.size() == 1, "background style persists with the recovery journal");
+    }
+    for (const auto& invalidStyle : {nlohmann::json(true), nlohmann::json("liquid-glass")}) {
+        auto bad = nlohmann::json::parse(text); bad["backgroundStyle"] = invalidStyle;
+        Check(!Decode(bad.dump(), decoded), "invalid background style rejected");
+    }
     for (const auto& invalidBehavior : {nlohmann::json(true), nlohmann::json("hidden")}) {
         auto bad = nlohmann::json::parse(text); bad["hideBehavior"] = invalidBehavior;
         Check(!Decode(bad.dump(), decoded), "invalid hide behavior rejected");

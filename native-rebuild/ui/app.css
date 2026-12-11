@@ -1,4 +1,5 @@
 :root {
+  --app-font-scale: 1;
   --lume-page-background: #121212;
   --range-track: #48484e;
   /* Original DesktopWidgetDetails Root / Panel navigation insets. */
@@ -8,7 +9,7 @@
   color-scheme: dark;
   font-family:
     "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   color: rgba(255, 255, 255, 0.85);
   background: transparent;
   text-rendering: optimizeLegibility;
@@ -108,7 +109,7 @@ svg {
   border-radius: 999px;
   color: rgba(255, 255, 255, 0.76);
   background: transparent;
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   font-weight: 760;
   white-space: nowrap;
   transition: color 0.22s;
@@ -248,7 +249,7 @@ svg {
     0 12px 34px rgba(0, 0, 0, 0.24),
     inset 0 1px 0 rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(18px) saturate(1.1);
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   font-weight: 820;
 }
 .card-action:hover {
@@ -301,13 +302,25 @@ svg {
 .Toggle .switch.checked span {
   left: calc(100% - 14px);
 }
+.Toggle .taskbar-background-shortcut {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.taskbar-background-shortcut > span {
+  position: absolute;
+  right: 100%;
+  align-self: center;
+  white-space: nowrap;
+  font-size: calc(12px * var(--app-font-scale, 1));
+}
 .Toggle .organizer-pending {
   position: absolute;
   right: calc(100% + 8px);
   top: 50%;
   transform: translateY(-50%);
   white-space: nowrap;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   color: rgba(255, 255, 255, 0.7);
   pointer-events: none;
 }
@@ -474,13 +487,13 @@ svg {
 }
 .settings-head h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: calc(16px * var(--app-font-scale, 1));
   font-weight: 600;
 }
 .settings-head p {
   margin: 0;
   color: rgba(255, 255, 255, 0.45);
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
 }
 .settings-tabs {
   display: flex;
@@ -496,7 +509,7 @@ svg {
   background: none;
   border: 0;
   color: rgba(255, 255, 255, 0.85);
-  font-size: 16px;
+  font-size: calc(16px * var(--app-font-scale, 1));
   line-height: 1.5715;
 }
 .settings-tabs button[aria-selected="true"] {
@@ -518,10 +531,10 @@ svg {
 }
 .settings-body:has(.settings-details) { padding-top:24px; }
 .settings-details {line-height:1.7;margin-inline:0;text-align:left;}
-.settings-details h3 {font-size:18px;margin:0 0 .5em;font-weight:500;}
+.settings-details h3 {font-size:calc(18px * var(--app-font-scale, 1));margin:0 0 .5em;font-weight:500;}
 .settings-details p {margin:0 0 1em;}
 .settings-card > .status {margin:0 24px 24px;min-height:24px;text-align:start;}
-.setting-select {position:relative;width:240px;max-width:100%;font-size:14px;}
+.setting-select {position:relative;width:240px;max-width:100%;font-size:calc(14px * var(--app-font-scale, 1));}
 .setting-select-trigger {display:flex;align-items:center;justify-content:space-between;width:100%;height:32px;padding:0 11px;color:rgba(255,255,255,.85);background:#141414;border:1px solid #434343;border-radius:2px;text-align:left;}
 .setting-select-trigger svg {color:rgba(255,255,255,.25);}
 .setting-select-trigger:hover {border-color:#165996;}
@@ -539,7 +552,7 @@ svg {
   margin-bottom: 24px;
 }
 .setting-row label {
-  font-size: 16px;
+  font-size: calc(16px * var(--app-font-scale, 1));
   font-weight: 500;
   color: rgba(255, 255, 255, 0.85);
 }
@@ -547,7 +560,7 @@ svg {
 .setting-help {
   margin: 6px 0 0;
   color: rgba(255,255,255,.45);
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
 }
 .setting-range {
   width: min(420px, 100%);
@@ -561,19 +574,19 @@ svg {
   gap: 16px;
 }
 .setting-range-controls {display:grid;grid-template-columns:minmax(0,1fr) 104px;align-items:center;gap:16px;min-width:0;}
-.setting-range-entry {display:flex;align-items:center;gap:6px;min-width:0;color:rgba(255,255,255,.6);font-size:13px;}
+.setting-range-entry {display:flex;align-items:center;gap:6px;min-width:0;color:rgba(255,255,255,.6);font-size:calc(13px * var(--app-font-scale, 1));}
 .setting-range-entry .setting-number {width:78px;min-width:0;padding:4px 6px;text-align:right;font-variant-numeric:tabular-nums;}
 .setting-range-entry .setting-number:focus {outline:1px solid #177ddc;border-color:#177ddc;}
 .setting-range-entry .setting-number:disabled {opacity:.45;}
 .setting-range-head label {
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   font-weight: 400;
   color: rgba(255,255,255,.62);
 }
 .setting-range output {
   min-width: 56px;
   color: rgba(255,255,255,.9);
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
@@ -631,7 +644,7 @@ svg {
   display: flex;
   justify-content: space-between;
   color: rgba(255,255,255,.38);
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   font-variant-numeric: tabular-nums;
 }
 .setting-number {
@@ -663,7 +676,7 @@ select {
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.06);
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   font-weight: 720;
 }
 .wallpaper-select {
@@ -698,7 +711,7 @@ select {
   background: rgba(255, 255, 255, 0.06);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   font-weight: 720;
   text-align: left;
 }
@@ -740,7 +753,7 @@ select {
   color: rgba(255, 255, 255, 0.64);
   background: transparent;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   font-weight: 650;
   text-align: left;
 }
@@ -771,7 +784,7 @@ select {
   background: transparent;
 }
 .dock-shortcut-field {display:flex;align-items:center;gap:6px;width:min(240px,100%);min-width:0;height:36px;padding:0 7px 0 10px;border:1px solid rgba(255,255,255,.1);background:#111216;}
-.dock-shortcut-record {flex:1;min-width:0;height:32px;padding:0;border:0;background:transparent;color:rgba(255,255,255,.9);font:inherit;font-size:13px;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.dock-shortcut-record {flex:1;min-width:0;height:32px;padding:0;border:0;background:transparent;color:rgba(255,255,255,.9);font:inherit;font-size:calc(13px * var(--app-font-scale, 1));text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .dock-shortcut-record[data-empty] {color:rgba(255,255,255,.48);}
 .dock-shortcut-record:hover:not(:disabled),.dock-shortcut-record:focus-visible {color:#fff;}
 .dock-shortcut-field:focus-within {border-color:var(--beauty-accent);}
@@ -779,10 +792,10 @@ select {
 .dock-shortcut-clear {display:grid;place-items:center;flex:0 0 18px;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:#969ba2;color:#282b30;font-size:15px;line-height:1;}
 .dock-shortcut-clear:hover:not(:disabled) {background:#c4c8ce;}
 .dock-shortcut-clear:disabled {opacity:.45;}
-.dock-shortcut-error {flex-basis:100%;color:#ff7875;font-size:12px;line-height:1.4;text-align:end;}
+.dock-shortcut-error {flex-basis:100%;color:#ff7875;font-size:calc(12px * var(--app-font-scale, 1));line-height:1.4;text-align:end;}
 .status,
 .availability {
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   color: rgba(255, 255, 255, 0.48);
 }
 .status.error {
@@ -828,7 +841,7 @@ select {
   right: 0;
   padding: 24px 14px 12px;
   text-align: left;
-  font-size: 13px;
+  font-size: calc(13px * var(--app-font-scale, 1));
   font-weight: 600;
   background: linear-gradient(transparent, #000b);
 }
@@ -902,7 +915,7 @@ select {
   width: max-content;
   border-radius: 999px;
   padding: 4px 8px;
-  font-size: 10px;
+  font-size: calc(10px * var(--app-font-scale, 1));
   font-weight: 500;
   background: rgba(12, 20, 28, 0.65);
 }
@@ -966,7 +979,7 @@ select {
   color: rgba(240, 248, 255, 0.86);
   background: rgba(0, 0, 0, 0.24);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 10px 28px rgba(0, 0, 0, 0.2);
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   font-weight: 760;
   line-height: 1;
 }
@@ -986,7 +999,7 @@ select {
 .wallpaper-page-jump,
 .wallpaper-total {
   color: rgba(255, 255, 255, 0.58);
-  font-size: 13px;
+  font-size: calc(13px * var(--app-font-scale, 1));
 }
 .wallpaper-page-jump { gap: 8px; }
 .wallpaper-page-jump input {
@@ -1001,7 +1014,7 @@ select {
 .wallpaper-inline-notice {
   margin-right: auto;
   color: rgba(255, 255, 255, 0.5);
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
 }
 .wallpaper-search-results {
   height: 100%;
@@ -1033,7 +1046,7 @@ select {
   display: grid;
   place-items: center;
   color: rgba(255, 255, 255, 0.3);
-  font-size: 18px;
+  font-size: calc(18px * var(--app-font-scale, 1));
 }
 .wallpaper-preview-video { z-index: 1; opacity: 0; }
 .wallpaper-preview-video[data-ready="true"] { opacity: 1; }
@@ -1064,7 +1077,7 @@ select {
 .lume-modal::backdrop { background: rgba(7, 14, 26, 0.18); }
 .lume-modal [hidden] { display: none; }
 .lume-modal__header, .lume-modal__brand { display: flex; align-items: center; gap: 10px; }
-.lume-modal__brand { min-width: 0; font-size: 14px; font-weight: 650; }
+.lume-modal__brand { min-width: 0; font-size: calc(14px * var(--app-font-scale, 1)); font-weight: 650; }
 .lume-modal__brand svg { width: 30px; height: 30px; flex-shrink: 0; }
 .lume-modal__close {
   display: grid;
@@ -1083,9 +1096,9 @@ select {
   cursor: pointer;
 }
 .lume-modal__close:hover { background: rgba(255, 255, 255, 0.09); color: white; }
-.lume-modal__title { margin: 25px 0 10px; color: inherit; font-size: 22px; line-height: 1.4; font-weight: 650; }
-.lume-modal__version { margin: 0; color: rgba(255, 255, 255, 0.7); font-size: 13px; line-height: 1.5; }
-.lume-modal__body { margin: 16px 0 0; color: rgba(255, 255, 255, 0.86); font-size: 14px; line-height: 1.75; }
+.lume-modal__title { margin: 25px 0 10px; color: inherit; font-size: calc(22px * var(--app-font-scale, 1)); line-height: 1.4; font-weight: 650; }
+.lume-modal__version { margin: 0; color: rgba(255, 255, 255, 0.7); font-size: calc(13px * var(--app-font-scale, 1)); line-height: 1.5; }
+.lume-modal__body { margin: 16px 0 0; color: rgba(255, 255, 255, 0.86); font-size: calc(14px * var(--app-font-scale, 1)); line-height: 1.75; }
 .lume-modal__actions { display: flex; gap: 12px; margin-top: 28px; }
 .lume-modal__button {
   flex: 1;
@@ -1097,7 +1110,7 @@ select {
   background: rgba(255, 255, 255, 0.06);
   color: rgba(255, 255, 255, 0.86);
   font: inherit;
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   line-height: 1.5;
   font-weight: 650;
   cursor: pointer;
@@ -1171,7 +1184,7 @@ select {
   font-size: 15px;
 }
 .wallpaper-fa-icon { width: var(--wallpaper-fa-width, 1em); height: 1em; }
-.wallpaper-detail-back { grid-area: back; width: 26px; height: 26px; font-size: 13px; }
+.wallpaper-detail-back { grid-area: back; width: 26px; height: 26px; font-size: calc(13px * var(--app-font-scale, 1)); }
 .wallpaper-icon-action.download { grid-area: share; }
 .wallpaper-icon-action.delete { grid-area: feature; }
 .wallpaper-icon-action.settings { grid-area: toggle; }
@@ -1230,7 +1243,7 @@ select {
   margin: 0;
   padding-right: 4px;
   color: rgba(255, 255, 255, 0.98);
-  font-size: 13px;
+  font-size: calc(13px * var(--app-font-scale, 1));
   line-height: 17px;
   font-weight: 650;
   white-space: nowrap;
@@ -1246,9 +1259,9 @@ select {
   overflow: hidden;
 }
 .wallpaper-detail-meta div { display: inline-flex; align-items: baseline; gap: 4px; padding: 0; border: 0; }
-.wallpaper-detail-meta span { color: rgba(255, 255, 255, 0.62); font-size: 9px; }
+.wallpaper-detail-meta span { color: rgba(255, 255, 255, 0.62); font-size: calc(9px * var(--app-font-scale, 1)); }
 .wallpaper-detail-meta span svg { width: 10px; }
-.wallpaper-detail-meta strong { color: rgba(255, 255, 255, 0.78); font-size: 9px; font-weight: 500; }
+.wallpaper-detail-meta strong { color: rgba(255, 255, 255, 0.78); font-size: calc(9px * var(--app-font-scale, 1)); font-weight: 500; }
 .wallpaper-apply {
   width: 110px;
   height: 34px;
@@ -1256,7 +1269,7 @@ select {
   border-radius: 999px;
   color: #17191c;
   background: rgba(248, 248, 248, 0.98);
-  font-size: 11px;
+  font-size: calc(11px * var(--app-font-scale, 1));
   font-weight: 500;
 }
 .wallpaper-apply:hover:not(:disabled) { background: #fff; }
@@ -1286,7 +1299,7 @@ select {
   border-radius: 999px;
   color: rgba(255, 255, 255, 0.88);
   background: transparent;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   font-weight: 800;
 }
 .wallpaper-detail-target-menu button:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
@@ -1319,7 +1332,7 @@ select {
 .wallpaper-detail-target-menu[hidden] { display: none; }
 .wallpaper-info-thumbnail { position: relative; width: 100%; aspect-ratio: 16 / 9; display: grid; place-items: center; overflow: hidden; background: #151719; }
 .wallpaper-info-thumbnail img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
-.wallpaper-info-thumbnail > span { font-size: 12px; color: #a6aaae; }
+.wallpaper-info-thumbnail > span { font-size: calc(12px * var(--app-font-scale, 1)); color: #a6aaae; }
 .wallpaper-info-overlay {
   position: absolute;
   right: 0;
@@ -1337,7 +1350,7 @@ select {
 .wallpaper-info-overlay h3 {
   margin: 0;
   color: rgba(255, 255, 255, 0.96);
-  font-size: 19px;
+  font-size: calc(19px * var(--app-font-scale, 1));
   line-height: 1.3;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -1349,8 +1362,8 @@ select {
 }
 .wallpaper-info-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 0; padding-bottom: 2px; }
 .wallpaper-info-meta > div { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; white-space: nowrap; }
-.wallpaper-info-meta span { display: inline-flex; color: #a5abb1; font-size: 11px; }
-.wallpaper-info-meta strong { color: #d4d7da; font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.wallpaper-info-meta span { display: inline-flex; color: #a5abb1; font-size: calc(11px * var(--app-font-scale, 1)); }
+.wallpaper-info-meta strong { color: #d4d7da; font-size: calc(11px * var(--app-font-scale, 1)); font-weight: 400; font-variant-numeric: tabular-nums; }
 .wallpaper-preview-button {
   position: absolute;
   z-index: 3;
@@ -1377,7 +1390,7 @@ select {
   max-width: calc(100% - 80px);
   transform: translateX(-50%);
   color: rgba(255, 219, 203, 0.94);
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   text-shadow: 0 1px 8px #000;
 }
 @media (max-width: 899px) {
@@ -1420,7 +1433,7 @@ select {
   background: rgba(20, 24, 30, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(18px);
-  font-size: 13px;
+  font-size: calc(13px * var(--app-font-scale, 1));
   max-width: calc(100% - 32px);
   box-sizing: border-box;
   overflow-wrap: anywhere;
@@ -1448,7 +1461,7 @@ select {
   .module-tab {
     padding-inline: 12px;
     min-width: 0;
-    font-size: 12px;
+    font-size: calc(12px * var(--app-font-scale, 1));
   }
 }
 /* Autofill is off in the host; never let a filled field take the browser's colours. */

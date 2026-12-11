@@ -7,18 +7,29 @@
 namespace lume::ui {
 inline std::optional<taskbar::Preferences> TaskbarPreferencesForPage(
     PageCommand command,taskbar::Preferences next) {
+    // Older records can have both options checked under a disabled master.
+    // Start an individual edit from the active effects so it cannot wake the other one.
+    const bool background = next.enabled && next.transparentTaskbar;
+    const bool hiding = next.enabled && next.autoHideTaskbar;
     switch(command) {
         case PageCommand::TaskbarEnable:next.enabled=true;break;
         case PageCommand::TaskbarDisable:next.enabled=false;break;
-        case PageCommand::TaskbarTransparentOn:next.transparentTaskbar=true;break;
-        case PageCommand::TaskbarTransparentOff:next.transparentTaskbar=false;break;
-        case PageCommand::TaskbarAutoHideOn:next.autoHideTaskbar=true;break;
-        case PageCommand::TaskbarAutoHideOff:next.autoHideTaskbar=false;break;
+        case PageCommand::TaskbarTransparentOn:case PageCommand::TaskbarTransparentOff:
+            next.transparentTaskbar = command == PageCommand::TaskbarTransparentOn;
+            next.autoHideTaskbar = hiding;
+            next.enabled = next.transparentTaskbar || hiding;
+            break;
+        case PageCommand::TaskbarAutoHideOn:case PageCommand::TaskbarAutoHideOff:
+            next.autoHideTaskbar = command == PageCommand::TaskbarAutoHideOn;
+            next.transparentTaskbar = background;
+            next.enabled = background || next.autoHideTaskbar;
+            break;
         case PageCommand::TaskbarHideFully:next.hideBehavior=taskbar::HideBehavior::FullyHidden;break;
         case PageCommand::TaskbarHideAuto:next.hideBehavior=taskbar::HideBehavior::AutoHide;break;
-        case PageCommand::TaskbarReset:{
-            const bool enabled=next.enabled;next={};next.enabled=enabled;break;
-        }
+        case PageCommand::TaskbarBackgroundTransparent:next.backgroundStyle=taskbar::BackgroundStyle::Transparent;break;
+        case PageCommand::TaskbarBackgroundTinted:next.backgroundStyle=taskbar::BackgroundStyle::Tinted;break;
+        case PageCommand::TaskbarBackgroundFrosted:next.backgroundStyle=taskbar::BackgroundStyle::Frosted;break;
+        case PageCommand::TaskbarReset:next={};next.enabled=background;break;
         default:return {};
     }
     return next;

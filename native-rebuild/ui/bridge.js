@@ -13,11 +13,12 @@ import {validMusicLibraryCommand,validMusicLibraryMessage} from './music-library
 import {validMusicDesktopCommand,validMusicDesktopMessage} from './music-desktop.js';
 import {validNotesCommand,validNotesMessage} from './notes.js';
 import {validRadialShortcut,validRadialState} from './radial.js';
-import {validDockState,validDockSummonMode,validDockSummonShortcut} from './dock.js';
+import {validDockControlIconScale,validDockControlIconSpacing,validDockIconSpacing,validDockState,validDockSummonMode,validDockSummonShortcut} from './dock.js';
 import {validIslandState,validIslandPreview} from './dynamic-island.js';
 import {validIslandNotificationCommand,validIslandNotificationState} from './island-notifications-protocol.js';
 import {validOrganizerCommand,validOrganizerRules,validOrganizerItems} from './organizer-protocol.js';
 import {validExpandedLayout} from './expanded-widgets.js';
+import {taskbarBackgroundStyles} from './system-feature-state.js';
 // "sevenSegment" and "pixel" are retired: the host shows "simple" for them.
 const styles = ["welfare", "mond", "insideDream", "simple", "largeDate", "analogClassic", "digitalCard", "analogMinimal", "analogSquare", "cityCard"];
 const themes = ["spacious", "split", "todo", "island", "tile", "grid", "countdown", "remaining"];
@@ -373,10 +374,11 @@ export function validHostMessage(m) {
   if(m.type==='taskbar-state') {
     return exactKeys(m,['version','type','enabled','running','transparentTaskbar','autoHideTaskbar','hideBehavior',
       'applying','pendingRecovery','taskbars','mode','error','loadStatus','revision'],
-      ['effectStatus','taskbarType','stage','hresult','registeredTaskbars','backgrounds','appliedTaskbars',
+      ['backgroundStyle','effectStatus','taskbarType','stage','hresult','registeredTaskbars','backgrounds','appliedTaskbars',
         'hideApplied','effectiveAutoHide','fullyHidden','autoHideDemand']) &&
       ['enabled','running','transparentTaskbar','autoHideTaskbar','applying','pendingRecovery'].every(key=>typeof m[key]==='boolean') &&
       ['hideApplied','effectiveAutoHide','fullyHidden','autoHideDemand'].every(key=>!Object.hasOwn(m,key)||typeof m[key]==='boolean') &&
+      (!Object.hasOwn(m,'backgroundStyle')||taskbarBackgroundStyles.includes(m.backgroundStyle)) &&
       (!Object.hasOwn(m,'effectStatus')||['inactive','initializing','applied','pending','failed'].includes(m.effectStatus)) &&
       (!Object.hasOwn(m,'taskbarType')||['unknown','classic','mixed','xaml'].includes(m.taskbarType)) &&
       (!Object.hasOwn(m,'stage')||(typeof m.stage==='string'&&m.stage.length<=96)) &&
@@ -435,10 +437,11 @@ export function validHostMessage(m) {
       !Array.isArray(m.collections) || m.collections.length<1 || m.collections.length>organizerMaxCollections)return false;
     const ids=new Set();
     for(const collection of m.collections) {
-      if(!exactKeys(collection,["id","title","enabled","running","count"]) ||
+      if(!exactKeys(collection,["id","title","enabled","running","count"],["windowHidden"]) ||
         !organizerCollectionId(collection.id) ||
         ids.has(collection.id) || !title(collection.title) || typeof collection.enabled!=="boolean" ||
-        typeof collection.running!=="boolean" || !integerIn(collection.count,0,Number.MAX_SAFE_INTEGER))return false;
+        typeof collection.running!=="boolean" || !integerIn(collection.count,0,Number.MAX_SAFE_INTEGER) ||
+        (Object.hasOwn(collection,"windowHidden")&&(collection.windowHidden!==true||collection.running)))return false;
       ids.add(collection.id);
     }
     if(Object.hasOwn(m,"rules")&&!validOrganizerRules(m.rules,ids))return false;
@@ -691,10 +694,13 @@ export function createBridge(webview = globalThis.window?.chrome?.webview) {
             (action==='edge' && ['bottom','top','left','right'].includes(value)) ||
             (action==='positionOffset' && integerIn(value,0,50)) ||
             (action==='bottomOffset' && integerIn(value,0,160)) ||
-            (action==='iconSpacing' && integerIn(value,4,24)) ||
+            (action==='iconSpacing' && validDockIconSpacing(value)) ||
+            (action==='controlIconScale' && validDockControlIconScale(value)) ||
+            (action==='controlIconSpacing' && validDockControlIconSpacing(value)) ||
             (action==='material' && [...materials,'none'].includes(value)))))) ||
         (kind === 'taskbar' && ((parts.length===2 && action==='reset') ||
           (parts.length===3 && ((['enabled','transparent','autoHide'].includes(action) && typeof value==='boolean') ||
+            (action==='backgroundStyle' && taskbarBackgroundStyles.includes(value)) ||
             (action==='hideBehavior' && ['auto-hide','fully-hidden'].includes(value)))))) ||
         (kind === 'minimize' && ((parts.length===2 && action==='reset') ||
           (parts.length===3 && ((['enabled','restore','launch','multiMonitor','unhideTaskbar'].includes(action) && typeof value==='boolean') ||

@@ -1,4 +1,5 @@
 #include "core/ui/application_settings_page_protocol.h"
+#include "core/application_settings/application_settings.h"
 #include "vendor/nlohmann/json.hpp"
 #include <set>
 #include <stdexcept>
@@ -35,6 +36,7 @@ std::optional<ApplicationSettingsPageCommand> ParseApplicationSettingsPageJson(s
         else if (action == "autostart") { command.action = ApplicationSettingsAction::Autostart; hasValue = true; }
         else if (action == "interfaceScale") { command.action = ApplicationSettingsAction::InterfaceScale; hasValue = true; }
         else if (action == "previewInterfaceScale") { command.action = ApplicationSettingsAction::PreviewInterfaceScale; hasValue = true; }
+        else if (action == "fontScale") { command.action = ApplicationSettingsAction::FontScale; hasValue = true; }
         else return {};
         if (json.size() != (hasValue ? 4u : 3u)) return {};
         if (hasValue) {
@@ -54,6 +56,10 @@ std::optional<ApplicationSettingsPageCommand> ParseApplicationSettingsPageJson(s
                        command.action == ApplicationSettingsAction::PreviewInterfaceScale) {
                 if (!value.is_number_integer() || value < 50 || value > 75) return {};
                 command.scalePercent = value.get<int>();
+            } else if (command.action == ApplicationSettingsAction::FontScale) {
+                if (!value.is_number_integer() || value < application_settings::MinFontScale ||
+                    value > application_settings::MaxFontScale) return {};
+                command.fontScalePercent = value.get<int>();
             } else {
                 if (!value.is_boolean()) return {};
                 command.flag = value.get<bool>();

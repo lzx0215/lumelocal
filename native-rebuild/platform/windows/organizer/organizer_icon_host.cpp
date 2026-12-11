@@ -73,14 +73,66 @@ bool ShellImage(IWICImagingFactory* factory,const wchar_t* path,Message& message
     return SUCCEEDED(factory->CreateBitmapFromHBITMAP(bitmap.value,nullptr,
         WICBitmapUseAlpha,straightAlpha.Put()))&&CopyPixels(factory,straightAlpha.value,message);
 }
+bool SettingsArtwork(IWICImagingFactory* factory,Message& message) {
+    auto imagesPath=lume::platform::windows::WindowsSettingsImage();
+    imagesPath.resize(imagesPath.find_last_of(L'\\')+1);
+    imagesPath+=L"images\\";
+    // AppsFolder can composite the system accent color behind the gear.
+    for(const auto* file:{L"logo.targetsize-256_altform-unplated.png",L"logo.png"}) {
+        Com<IWICBitmapDecoder> decoder;
+        Com<IWICBitmapFrameDecode> frame;
+        if(SUCCEEDED(factory->CreateDecoderFromFilename((imagesPath+file).c_str(),nullptr,GENERIC_READ,
+                WICDecodeMetadataCacheOnDemand,decoder.Put()))&&
+           SUCCEEDED(decoder->GetFrame(0,frame.Put()))&&CopyPixels(factory,frame.value,message))return true;
+    }
+    return false;
+}
+void RemoveCpuZPlate(const wchar_t* path,Message& message) {
+    const std::wstring_view name(path);
+    const auto slash=name.find_last_of(L"/\\");
+    const auto* file=slash==std::wstring_view::npos?path:path+slash+1;
+    const bool cpuZ=_wcsicmp(file,L"cpuz.exe")==0||_wcsicmp(file,L"cpuz_x32.exe")==0||_wcsicmp(file,L"cpuz_x64.exe")==0;
+#ifdef LUME_ICON_TEST_FIXTURE
+    const bool plateFixture=_wcsicmp(file,L"cpuz-plate-fixture.ico")==0;
+#else
+    constexpr bool plateFixture=false;
+#endif
+    if((!cpuZ&&!plateFixture)||message.width!=message.height)return;
+
+    const auto side=message.width;
+    const auto count=static_cast<std::size_t>(side)*side;
+    for(const auto corner:{std::size_t{0},std::size_t{side-1},count-side,count-1}) {
+        const auto pixel=message.pixels[corner];
+        const auto red=(pixel>>16)&255,green=(pixel>>8)&255,blue=pixel&255;
+        if((pixel>>24)<240||green>40||red<green+12||blue<red+30)return;
+    }
+    const auto white=std::count_if(message.pixels,message.pixels+count,[](auto pixel) {
+        return (pixel>>24)>=240&&((pixel>>8)&255)>=235&&((pixel>>16)&255)>=235&&(pixel&255)>=235;
+    });
+    if(white*12<static_cast<std::ptrdiff_t>(count))return;
+
+    // The classic CPU-Z resource is a white chip over a deep purple gradient.
+    // The gradient has little green, so that channel recovers the antialiased
+    // coverage of the chip and keeps the cutouts around and within its pins.
+    constexpr unsigned plateGreen=32;
+    constexpr unsigned foregroundRed=135,foregroundGreen=85,foregroundBlue=199;
+    for(std::size_t i=0;i<count;++i) {
+        const auto pixel=message.pixels[i],green=(pixel>>8)&255;
+        const auto alpha=green<=plateGreen?0:(green-plateGreen)*255/(255-plateGreen);
+        message.pixels[i]=(alpha<<24)|((foregroundRed*alpha/255)<<16)|
+            ((foregroundGreen*alpha/255)<<8)|(foregroundBlue*alpha/255);
+    }
+}
 bool ResourceIcon(IWICImagingFactory* factory,const wchar_t* path,int index,Message& message) {
     wchar_t expanded[MaxPath]{};
     const auto length=ExpandEnvironmentStringsW(path,expanded,static_cast<DWORD>(MaxPath));
     if(!length||length>MaxPath)return false;
     Icon icon;Com<IWICBitmap> source;
-    return SUCCEEDED(SHDefExtractIconW(expanded,index,0,&icon.value,nullptr,message.requestedSide))&&icon.value&&
-        SUCCEEDED(factory->CreateBitmapFromHICON(icon.value,source.Put()))&&
-        CopyPixels(factory,source.value,message);
+    if(FAILED(SHDefExtractIconW(expanded,index,0,&icon.value,nullptr,message.requestedSide))||!icon.value||
+       FAILED(factory->CreateBitmapFromHICON(icon.value,source.Put()))||
+       !CopyPixels(factory,source.value,message))return false;
+    RemoveCpuZPlate(expanded,message);
+    return true;
 }
 bool HasExtension(const wchar_t* path,const wchar_t* extension) {
     const auto* dot=wcsrchr(path,L'.');
@@ -92,6 +144,7 @@ bool NativeAppIcon(const wchar_t* path) {
 bool ExtractImage(IWICImagingFactory* factory,Message& message) {
     using namespace lume::platform::windows;
     if (_wcsicmp(message.path, WindowsSettingsImage().c_str()) == 0) {
+        if(SettingsArtwork(factory,message))return true;
         const auto app = std::wstring(L"shell:AppsFolder\\") + WindowsSettingsAppId;
         if (ShellImage(factory, app.c_str(), message)) return true;
     }

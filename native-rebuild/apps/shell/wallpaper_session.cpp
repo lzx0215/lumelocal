@@ -14,6 +14,7 @@
 #include "platform/windows/wallpaper/system_wallpaper.h"
 #include "vendor/nlohmann/json.hpp"
 #include <shobjidl.h>
+#include <wrl/client.h>
 #include <wtsapi32.h>
 #include <dwmapi.h>
 #include <algorithm>
@@ -64,24 +65,28 @@ using lume::text::Utf8;
 std::string Kind(lume::wallpaper::MediaKind value) {
     return value==lume::wallpaper::MediaKind::Video?"video":"image";
 }
-std::string ChooseMedia(HWND owner) {
-    IFileOpenDialog* dialog=nullptr;
-    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&dialog))))return {};
+// An empty path is a normal cancellation. No result means the picker failed.
+std::optional<std::string> ChooseMedia(HWND owner) {
+    Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
+    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(dialog.GetAddressOf()))))return std::nullopt;
     const COMDLG_FILTERSPEC filters[]={
         {L"壁纸视频和图片",L"*.mp4;*.webm;*.mkv;*.mov;*.m4v;*.avi;*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif;*.avif"}
     };
-    dialog->SetOptions(FOS_FILEMUSTEXIST|FOS_PATHMUSTEXIST|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT);
-    dialog->SetFileTypes(1,filters);dialog->SetTitle(L"导入本地壁纸");
-    std::string result;
-    if(SUCCEEDED(dialog->Show(owner))) {
-        IShellItem* item=nullptr;
-        if(SUCCEEDED(dialog->GetResult(&item))) {
-            PWSTR path=nullptr;
-            if(SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH,&path))){result=Utf8(path);CoTaskMemFree(path);}
-            item->Release();
-        }
-    }
-    dialog->Release();return result;
+    if(FAILED(dialog->SetOptions(FOS_FILEMUSTEXIST|FOS_PATHMUSTEXIST|FOS_FORCEFILESYSTEM|FOS_DONTADDTORECENT))||
+        FAILED(dialog->SetFileTypes(1,filters))||FAILED(dialog->SetTitle(L"导入本地壁纸")))return std::nullopt;
+    const auto shown=dialog->Show(owner);
+    if(shown==HRESULT_FROM_WIN32(ERROR_CANCELLED))return std::string{};
+    if(FAILED(shown))return std::nullopt;
+    Microsoft::WRL::ComPtr<IShellItem> item;
+    if(FAILED(dialog->GetResult(item.GetAddressOf())))return std::nullopt;
+    PWSTR path=nullptr;
+    const auto read=item->GetDisplayName(SIGDN_FILESYSPATH,&path);
+    const std::unique_ptr<wchar_t,decltype(&CoTaskMemFree)> selected(path,CoTaskMemFree);
+    if(FAILED(read)||!selected)return std::nullopt;
+    const auto result=Utf8(selected.get());
+    if(result.empty())return std::nullopt;
+    return result;
 }
 }
 bool detail::WallpaperDisplayCoveredNative(const RECT& display) {
@@ -505,7 +510,6 @@ struct WallpaperSession::Impl {
             {"displays",std::move(screens)},
             {"pauseFullscreen",preferences.pauseFullscreen}};
         if(libraryDirty){update["library"]=std::move(local);libraryDirty=false;}
-        if(complete||!snapshot.contains("likedIds"))update["likedIds"]=Json::array();
         bool post=false;
         {
             std::lock_guard<std::mutex> lock(snapshotMutex);
@@ -702,7 +706,7 @@ struct WallpaperSession::Impl {
             });
         });
     }
-    void Command(const ui::WallpaperPageCommand& command,const std::string& imported,
+    void Command(const ui::WallpaperPageCommand& command,const std::optional<std::string>& imported,
         std::uint64_t requestCancellation) {
         error.clear();
         switch(command.action) {
@@ -710,8 +714,9 @@ struct WallpaperSession::Impl {
         case Action::Apply:case Action::ApplyAll:RequestApply(command);break;
         case Action::Cancel:cancel=true;Publish();break;
         case Action::Import: {
-            if(imported.empty())break;
-            ImportFiles({imported},requestCancellation);
+            if(!imported){error="WALLPAPER_IMPORT_PICKER";Publish();break;}
+            if(imported->empty()){Publish();break;}
+            ImportFiles({*imported},requestCancellation);
             break;
         }
         case Action::Preview: {
@@ -1129,8 +1134,9 @@ bool WallpaperSession::SetBalancedMode(bool enabled){return impl_->SetBalancedMo
 void WallpaperSession::HandlePage(const ui::WallpaperPageCommand& command,HWND owner) {
     if(impl_->stopping)return;
     if(command.action==Action::Cancel){++impl_->importCancellation;impl_->cancel=true;}
-    std::string path;
-    if(command.action==Action::Import){if(impl_->options.verification)return;path=ChooseMedia(owner);if(path.empty())return;}
+    std::optional<std::string> path;
+    if(command.action==Action::Import)
+        path=impl_->options.verification?std::optional<std::string>(std::string{}):ChooseMedia(owner);
     const auto requestCancellation=impl_->importCancellation.load();
     impl_->Enqueue([self=impl_.get(),command,path=std::move(path),requestCancellation]{
         self->Command(command,path,requestCancellation);

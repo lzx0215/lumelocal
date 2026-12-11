@@ -1,10 +1,11 @@
 // Real settings DOM -> WebView bridge -> DesktopApplication -> DockSession ->
-// isolated preferences, including manager destruction/reopening. No user file
-// is modified and no pinned fixture application is launched.
+// isolated preferences, including manager and application restart. No user
+// file is modified and no pinned fixture application is launched.
 #include "apps/shell/desktop_application.h"
 #include "platform/windows/dock/dock_sources.h"
 #include "platform/windows/lume_window_ids.h"
 #include "vendor/nlohmann/json.hpp"
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <cstring>
@@ -111,6 +112,149 @@ struct Probe {
 };
 Probe* current=nullptr;
 void CALLBACK Tick(HWND,UINT,UINT_PTR,DWORD){if(current)current->Tick();}
+
+shell::DesktopApplicationOptions OptionsFor(const std::filesystem::path& root) {
+    shell::DesktopApplicationOptions options;
+    options.verification = true;
+    options.clockPreferencesPath = (root / L"clock.json").u8string();
+    options.calendarPreferencesPath = (root / L"calendar.json").u8string();
+    options.performancePreferencesPath = (root / L"performance.json").u8string();
+    options.spectrumPreferencesPath = (root / L"spectrum.json").u8string();
+    options.almanacPreferencesPath = (root / L"almanac.json").u8string();
+    options.weatherPreferencesPath = (root / L"weather.json").u8string();
+    options.todayTodoPreferencesPath = (root / L"today-todo.json").u8string();
+    options.dynamicIslandPreferencesPath = (root / L"island.json").u8string();
+    options.organizerPreferencesPath = (root / L"organizer.json").u8string();
+    options.desktopIconsPreferencesPath = (root / L"desktop-icons.json").u8string();
+    options.minimizePreferencesPath = (root / L"minimize.json").u8string();
+    options.diagnosticsPath = (root / L"diagnostics.json").u8string();
+    options.applicationSettings.preferencesPath = (root / L"application-settings.json").u8string();
+    options.wallpaperOptions.root = (root / L"wallpaper").u8string();
+    options.radial.preferencesPath = (root / L"radial.json").u8string();
+    options.radialVisible = options.notesVisible = options.minimizeVisible = false;
+    options.dock.preferencesPath = (root / L"dock.json").u8string();
+    return options;
+}
+
+struct AppearanceSetting {
+    const char* key;
+    const char* control;
+    int value;
+};
+constexpr std::array appearanceSettings{
+    AppearanceSetting{"iconScale", "dock-icon-scale", 60},
+    AppearanceSetting{"iconSpacing", "dock-icon-spacing", 55},
+    AppearanceSetting{"controlIconScale", "dock-control-icon-scale", 91},
+    AppearanceSetting{"controlIconSpacing", "dock-control-icon-spacing", 39},
+};
+
+bool HasAppearance(const nlohmann::json& state) {
+    if (!state.is_object()) return false;
+    for (const auto& setting : appearanceSettings) {
+        const auto it = state.find(setting.key);
+        if (it == state.end() || !it->is_number_integer() || *it != setting.value) return false;
+    }
+    return true;
+}
+
+std::wstring AppearanceScript(bool write) {
+    auto controls = nlohmann::json::array();
+    for (const auto& setting : appearanceSettings) controls.push_back({setting.control, setting.value});
+    const auto args = controls.dump();
+    return std::wstring(LR"JS(((write, controls) => {
+      const requested = new Set();
+      const timer = setInterval(() => {
+        for (const [id, value] of controls) {
+          const input = document.getElementById(id);
+          const number = document.getElementById(`${id}-number`);
+          if (!input || !number || input.disabled || input.getAttribute('aria-disabled') === 'true') return;
+          if (input.dataset.confirmed === String(value) && input.valueAsNumber === value && number.valueAsNumber === value) continue;
+          if (write && !requested.has(id)) {
+            requested.add(id);
+            number.value = String(value);
+            number.dispatchEvent(new Event('change', {bubbles: true}));
+          }
+          return;
+        }
+        clearInterval(timer);
+        // A read-only request signals that the page displayed every confirmed value.
+        chrome.webview.postMessage('v1|performance|resource-snapshot');
+      }, 40);
+      window.addEventListener('beforeunload', () => clearInterval(timer), {once: true});
+    })()JS") + (write ? L"true, " : L"false, ") + std::wstring(args.begin(), args.end()) + L");";
+}
+
+struct AppearanceProbe {
+    shell::DesktopApplication* app = nullptr;
+    ULONGLONG deadline = 0;
+    std::size_t saved = 0;
+    bool loaded = false;
+    bool displayed = false;
+
+    void Message(const std::wstring& text) {
+        const auto state = nlohmann::json::parse(text, nullptr, false);
+        if (!state.is_object()) return;
+        const auto type = state.value("type", std::string{});
+        if (type == "resource-snapshot") displayed = true;
+        if (type != "dock-state") return;
+        if (state.value("saved", false)) ++saved;
+        if (state.value("loadStatus", std::string{}) == "loaded" &&
+            state.value("running", false) && state.value("error", std::string{}).empty() && HasAppearance(state)) {
+            loaded = true;
+        }
+    }
+};
+AppearanceProbe* appearanceProbe = nullptr;
+void CALLBACK AppearanceTick(HWND, UINT, UINT_PTR, DWORD) {
+    if (appearanceProbe && ((appearanceProbe->loaded && appearanceProbe->displayed) ||
+        GetTickCount64() > appearanceProbe->deadline)) appearanceProbe->app->Exit();
+}
+
+int AppearancePersistence(const std::filesystem::path& root) {
+    const auto preferences = root / L"dock.json";
+    dock::Preferences seed;
+    seed.enabled = seed.fixed = seed.transparent = true;
+    seed.showRunning = false;
+    std::string encoded;
+    if (!dock::Encode(seed, encoded)) return 1;
+    {
+        std::ofstream output(preferences, std::ios::binary);
+        if (!(output << encoded)) return 1;
+    }
+
+    // Destroy the native application and all its sessions before reconstructing
+    // from the same preferences, as a tray-only startup does after signing in.
+    for (bool write : {true, false}) {
+        const auto before = Read(preferences);
+        AppearanceProbe probe;
+        auto options = OptionsFor(root);
+        options.startHidden = true;
+        options.readyScript = AppearanceScript(write);
+        options.onMessage = [&](const auto& text) { probe.Message(text); };
+        shell::DesktopApplication app(GetModuleHandleW(nullptr), std::move(options));
+        probe.app = &app;
+        probe.deadline = GetTickCount64() + 20000;
+        appearanceProbe = &probe;
+        app.Open(shell::ManagerPage::Dock);
+        const auto timer = SetTimer(nullptr, 0, 40, AppearanceTick);
+        if (!timer) return 1;
+        const auto result = app.Run();
+        KillTimer(nullptr, timer);
+        appearanceProbe = nullptr;
+        Check(result == 0 && probe.loaded && probe.displayed,
+              write ? "real Dock settings acknowledge and show all four appearance changes"
+                    : "native startup restores the saved appearance and the WebView displays it");
+        Check(probe.saved == (write ? appearanceSettings.size() : 0),
+              "appearance settings are saved once per edit and never rewritten by startup");
+        const auto stored = Read(preferences);
+        Check(HasAppearance(stored), "main Dock settings file stores all four appearance values as integers");
+        if (!write) Check(stored == before, "startup preserves the saved Dock appearance file");
+        Check(!DockWindow() && !app.ManagerHandle(), "application exit releases Dock and manager windows");
+        if (!passed) return 1;
+    }
+    std::cout << "PASS real Dock appearance controls survive native application restart\n";
+    return 0;
+}
 }
 
 int main(int argc,char** argv){
@@ -119,6 +263,7 @@ int main(int argc,char** argv){
     const auto root=std::filesystem::path(executable).parent_path()/L"verification"/L"desktop-dock-settings"/
         std::to_wstring(GetCurrentProcessId());
     std::filesystem::create_directories(root);
+    if (argc == 2 && std::strcmp(argv[1], "--appearance-persistence") == 0) return AppearancePersistence(root);
     Probe probe;probe.preferences=root/L"dock.json";
     probe.summonOnly=argc==2&&std::strcmp(argv[1],"--summon-only")==0;
     probe.pinned={"C:\\LumeDockSettingsFixture\\first.exe","C:\\LumeDockSettingsFixture\\second.exe"};
@@ -129,24 +274,7 @@ int main(int argc,char** argv){
     Check(dock::Encode(seed,encoded),"encode isolated Dock preferences");
     auto legacy=nlohmann::json::parse(encoded);legacy.erase("showRunning");legacy.erase("runningPreview");
     {std::ofstream output(probe.preferences,std::ios::binary);output<<legacy.dump();}
-    shell::DesktopApplicationOptions options;options.verification=true;
-    options.clockPreferencesPath=(root/L"clock.json").u8string();
-    options.calendarPreferencesPath=(root/L"calendar.json").u8string();
-    options.performancePreferencesPath=(root/L"performance.json").u8string();
-    options.spectrumPreferencesPath=(root/L"spectrum.json").u8string();
-    options.almanacPreferencesPath=(root/L"almanac.json").u8string();
-    options.weatherPreferencesPath=(root/L"weather.json").u8string();
-    options.todayTodoPreferencesPath=(root/L"today-todo.json").u8string();
-    options.dynamicIslandPreferencesPath=(root/L"island.json").u8string();
-    options.organizerPreferencesPath=(root/L"organizer.json").u8string();
-    options.desktopIconsPreferencesPath=(root/L"desktop-icons.json").u8string();
-    options.minimizePreferencesPath=(root/L"minimize.json").u8string();
-    options.diagnosticsPath=(root/L"diagnostics.json").u8string();
-    options.applicationSettings.preferencesPath=(root/L"application-settings.json").u8string();
-    options.wallpaperOptions.root=(root/L"wallpaper").u8string();
-    options.radial.preferencesPath=(root/L"radial.json").u8string();
-    options.radialVisible=options.notesVisible=options.minimizeVisible=false;
-    options.dock.preferencesPath=probe.preferences.u8string();
+    auto options = OptionsFor(root);
     options.onMessage=[&](const auto& text){probe.Message(text);};
     options.readyScript=probe.summonOnly?LR"JS((()=>{
       let stage=0;

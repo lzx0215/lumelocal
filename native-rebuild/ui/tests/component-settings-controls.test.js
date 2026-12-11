@@ -24,11 +24,12 @@ const components=[
   ['performance',performancePage,['performance-material']],
   ['organizer',organizerPage,['organizer-title','organizer-material','organizer-icon-scale','organizer-icon-spacing','organizer-show-names']],
   ['icons',desktopIconsPage,['icons-autoHide','icons-delay','icons-restoreOnInput']],
-  ['taskbar',taskbarPage,['taskbar-transparent','taskbar-autoHide']],
+  ['taskbar',taskbarPage,['taskbar-transparent','taskbar-background-style','taskbar-autoHide']],
   ['minimize',minimizePage,['minimize-durationMs','minimize-restore','minimize-launch','minimize-multiMonitor',
     'minimize-unhideTaskbar','minimize-unhideDurationMs','minimize-engine']],
 ];
 const action=scope=>scope==='clock'?'toggle':`${scope}-toggle`;
+const cardKey=scope=>scope==='taskbar'?'transparent':'enabled';
 const reset=scope=>scope==='clock'?'reset':`${scope}-reset`;
 const selector=key=>`[id="${key}"], [data-action="${key}"]`;
 const jsdomPath=process.env.LUME_JSDOM_PATH;
@@ -177,7 +178,10 @@ for(const [scope,,controls] of components) {
       const checkSettings=busy=>{
         assert.ok(find(`[data-settings-scope="${scope}"]`));
         assert.equal(dom.window.document.querySelector(`[data-action="${action(scope)}"]`),null,'内页没有主开关');
-        for(const key of [...controls,reset(scope)])assert.equal(find(selector(key)).disabled,busy,key);
+        for(const key of [...controls,reset(scope)]) {
+          const blocked=key==='taskbar-background-style'&&find(selector('taskbar-transparent')).getAttribute('aria-checked')==='false';
+          assert.equal(find(selector(key)).disabled,busy||blocked,key);
+        }
       };
       receive(hostMessage(scope,false));
       receive({version:1,type:'navigate',page:scope});
@@ -200,7 +204,7 @@ for(const [scope,,controls] of components) {
       assert.equal(cardToggle().getAttribute('aria-checked'),'false');
       assert.equal(cardToggle().disabled,false);
       cardToggle().click();
-      assert.equal(commands.at(-1),`v1|${scope}|enabled|true`);
+      assert.equal(commands.at(-1),`v1|${scope}|${cardKey(scope)}|true`);
       assert.equal(cardToggle().disabled,true,'等待确认时阻止重复启用');
       if(scope==='organizer') {
         assert.equal(cardToggle().getAttribute('aria-checked'),'true','点击后立即移动开关');
@@ -225,7 +229,7 @@ for(const [scope,,controls] of components) {
       assert.equal(find('.status').hidden,false);
       click('[data-action="back"]');
       cardToggle().click();
-      assert.equal(commands.at(-1),`v1|${scope}|enabled|true`,'重试确实再次发送启用命令');
+      assert.equal(commands.at(-1),`v1|${scope}|${cardKey(scope)}|true`,'重试确实再次发送启用命令');
       click(`[data-open="${scope}"]`);
       checkSettings(true);
       const surface=find(`[data-settings-scope="${scope}"]`);
@@ -235,7 +239,7 @@ for(const [scope,,controls] of components) {
       click('[data-action="back"]');
       assert.equal(cardToggle().getAttribute('aria-checked'),'true');
       cardToggle().click();
-      assert.equal(commands.at(-1),`v1|${scope}|enabled|false`);
+      assert.equal(commands.at(-1),`v1|${scope}|${cardKey(scope)}|false`);
       assert.equal(cardToggle().disabled,true);
       if(scope==='organizer') {
         assert.equal(cardToggle().getAttribute('aria-checked'),'false');
@@ -247,14 +251,14 @@ for(const [scope,,controls] of components) {
       click(`[data-open="${scope}"]`);
       checkSettings(false);
       assert.deepEqual(commands.filter(command=>typeof command==='string'&&command.startsWith(`v1|${scope}|`)),
-        [`v1|${scope}|enabled|true`,`v1|${scope}|enabled|true`,`v1|${scope}|enabled|false`]);
+        [true,true,false].map(value=>`v1|${scope}|${cardKey(scope)}|${value}`));
     });
   });
 }
 
 const fixtureCases=[
   ['icons','desktop_icons_manager_test.cpp',[['enabled',true],['delay',9],['restoreOnInput',false]]],
-  ['taskbar','desktop_taskbar_test.cpp',[['enabled',true],['autoHide',true],['transparent',false],['hideBehavior','fully-hidden'],['hideBehavior','auto-hide'],['autoHide',false]]],
+  ['taskbar','desktop_taskbar_test.cpp',[['transparent',true],['autoHide',true],['hideBehavior','auto-hide'],['transparent',false]]],
   ['minimize','desktop_minimize_test.cpp',[['enabled',true],['durationMs',600],['engine','classic'],['restore',false]]],
   ['almanac','desktop_almanac_test.cpp',[['enabled',true],['material','liquid-glass']]],
   ['performance','desktop_performance_test.cpp',[['enabled',true],['material','liquid-glass']]],
@@ -285,7 +289,8 @@ for(const [scope,file,requests] of fixtureCases) {
       });
       return;
     }
-    let preferences=scope==='weather'?{city:'shanghai'}:{},enabled=false;
+    let preferences=scope==='weather'?{city:'shanghai'}:scope==='taskbar'?
+      {transparentTaskbar:true,autoHideTaskbar:true,hideBehavior:'fully-hidden'}:{},enabled=false;
     const reply=(applied,revision)=>({...hostMessage(scope,enabled,{applied,revision}),...preferences});
     await withApp(scope,'fixture-enable',async({dom,receive,commands,find})=>{
       receive(reply(false,0));
@@ -297,7 +302,16 @@ for(const [scope,file,requests] of fixtureCases) {
         await flushMutations();
         assert.equal(writes().length,before+index+1,'夹具应逐项等待宿主确认，不能停在已移除的主开关');
         assert.equal(writes().at(-1),`v1|${scope}|${key}|${value}`,`${file} 第 ${index+1} 条命令`);
-        if(key==='enabled') {
+        if(scope==='taskbar'){
+          if(key==='transparent')assert.ok(find('.Card [data-action="taskbar-toggle"]'));
+          else assert.ok(find('[data-settings-scope="taskbar"]'));
+          if(!enabled)Object.assign(preferences,{transparentTaskbar:false,autoHideTaskbar:false});
+          preferences[{transparent:'transparentTaskbar',autoHide:'autoHideTaskbar'}[key]||key]=value;
+          enabled=preferences.transparentTaskbar||preferences.autoHideTaskbar;
+          Object.assign(preferences,{hideApplied:preferences.autoHideTaskbar,effectiveAutoHide:preferences.autoHideTaskbar,
+            fullyHidden:preferences.autoHideTaskbar&&preferences.hideBehavior==='fully-hidden',
+            effectStatus:preferences.transparentTaskbar?'applied':'inactive'});
+        } else if(key==='enabled') {
           assert.ok(find(`.Card [data-action="${action(scope)}"]`),'只能通过外部卡片启用');
           enabled=value;
         } else {
@@ -312,7 +326,7 @@ for(const [scope,file,requests] of fixtureCases) {
       }
       await flushMutations();
       assert.equal(writes().length,before+requests.length,'确认结束后不得重复提交');
-      assert.ok(find(`[data-settings-scope="${scope}"]`),'启用后回到详情页');
+      if(scope!=='taskbar')assert.ok(find(`[data-settings-scope="${scope}"]`),'启用后回到详情页');
     });
     await withApp(scope,'fixture-reopen',async({dom,receive,commands,find})=>{
       receive(reply(false,requests.length));
@@ -321,7 +335,16 @@ for(const [scope,file,requests] of fixtureCases) {
       const before=writes().length;
       startScript(dom);
       await flushMutations();
-      if(['icons','taskbar','minimize'].includes(scope)) {
+      if(scope==='taskbar'){
+        assert.equal(writes().length,before+1);
+        assert.equal(writes().at(-1),'v1|taskbar|autoHide|false','重新打开时只关闭剩余的隐藏设置');
+        assert.ok(find('[data-settings-scope="taskbar"]'));
+        enabled=false;
+        Object.assign(preferences,{autoHideTaskbar:false,hideApplied:false,effectiveAutoHide:false});
+        receive(reply(true,requests.length+1));
+        await flushMutations();
+        assert.equal(writes().length,before+1);
+      } else if(['icons','minimize'].includes(scope)) {
         assert.equal(writes().length,before+1);
         assert.equal(writes().at(-1),`v1|${scope}|enabled|false`,'重开管理页仍从卡片关闭服务');
         assert.ok(find(`.Card [data-action="${action(scope)}"]`));

@@ -10,7 +10,7 @@
   font-family:
     -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
     Arial, "Noto Sans", sans-serif;
-  font-size: 14px;
+  font-size: calc(14px * var(--app-font-scale, 1));
   line-height: 22.001px;
   user-select: none;
   pointer-events: auto;
@@ -158,7 +158,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
 }
 [data-lume-shared-titlebar] .lume-titlebar__account-command {
   width: 100%;
@@ -170,7 +170,7 @@
   background: transparent;
   text-align: left;
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   cursor: pointer;
 }
 [data-lume-shared-titlebar] .lume-titlebar__account-command:hover {
@@ -205,7 +205,7 @@
   flex: 0 0 46px;
 }
 [data-lume-shared-titlebar] .lume-titlebar__login {
-  font-size: 12px;
+  font-size: calc(12px * var(--app-font-scale, 1));
   color: rgba(255, 255, 255, 0.72);
 }
 [data-lume-shared-titlebar] .lume-titlebar__launcher {

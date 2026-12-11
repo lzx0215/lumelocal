@@ -180,6 +180,30 @@ struct ImportFixture {
         session.HandlePage(command);
     }
 };
+void PageImport(const fs::path& base) {
+    ImportFixture fixture(base);
+    const auto initial=State(fixture.session);
+    Expect(initial.contains("library")&&!initial.contains("likedIds"),
+        "the first snapshot uses the local wallpaper page protocol");
+
+    lume::ui::WallpaperPageCommand command;
+    command.action=Action::Snapshot;
+    fixture.session.HandlePage(command);
+    Expect(Wait([&]{return State(fixture.session)["revision"]>initial["revision"]&&!fixture.session.HasWork();}),
+        "explicit snapshot request completes");
+    const auto updated=State(fixture.session);
+    Expect(updated.contains("library")&&!updated.contains("likedIds"),
+        "reopening the page keeps the local-only snapshot format");
+
+    command.action=Action::Import;
+    // Verification skips the modal picker and takes the same path as cancellation.
+    fixture.session.HandlePage(command);
+    Expect(Wait([&]{return State(fixture.session)["revision"]>updated["revision"]&&!fixture.session.HasWork();}),
+        "closing the import picker confirms the request even without a selection");
+    const auto dismissed=State(fixture.session);
+    Expect(dismissed["status"]=="idle"&&dismissed["error"]==""&&fixture.Persisted().empty(),
+        "cancelling the picker returns to idle without writing an import");
+}
 void MultiFileImport(const fs::path& base) {
     ImportFixture fixture(base);
     const auto image=fixture.Source("photo.jpg","image payload");
@@ -849,6 +873,10 @@ int main(int argc,char** argv) {
         try {test(base/name);std::cout<<"PASS: "<<name<<'\n';}
         catch(const std::exception& error){++failures;std::cerr<<"FAIL: "<<name<<": "<<error.what()<<'\n';}
     };
+    if(argc==2&&std::string_view(argv[1])=="--page-import-only") {
+        run("page-import",PageImport);
+        fs::remove_all(base);return failures?1:0;
+    }
     if(argc==2&&std::string_view(argv[1])=="--import-limit-observation") {
         // Diagnostic only: the ordinary suite still requires its 10s deadline.
         // This records whether the same durable import eventually completes.
@@ -856,6 +884,7 @@ int main(int argc,char** argv) {
         fs::remove_all(base);return failures?1:0;
     }
     run("desktop-coverage",DesktopCoverage);
+    run("page-import",PageImport);
     run("multi-file-import",MultiFileImport);
     run("duplicate-paths",DuplicatePaths);
     run("invalid-files",InvalidFiles);

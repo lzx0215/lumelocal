@@ -1091,6 +1091,7 @@ struct OrganizerSession::Impl {
             if(command==3){owner.Create(*this);return;}
             if(command==11){owner.Select(id);if(owner.openSettings)owner.openSettings();return;}
             if(command==1){owner.Close(*this);return;}
+            if(command==LumeWidgetMenu::OrganizerDeleteCollection){owner.DeleteCollection(*this);return;}
             if(command==LumeWidgetMenu::OrganizerMaterialNone){owner.Native(*this,WidgetAction::Transparent,window.Bounds());return;}
             if(command==8||command==9){owner.Native(*this,command==8?WidgetAction::Liquid:WidgetAction::Frosted,window.Bounds());return;}
             if(command==10){owner.Native(*this,WidgetAction::Reset,window.Bounds());return;}
@@ -1156,9 +1157,12 @@ struct OrganizerSession::Impl {
             menu=true;
             const auto command=LumeWidgetMenu::ShowOrganizer(window.Handle(),point,
                 c->mode==organizer::Mode::Collapsed,c->layout==organizer::Layout::List,c->frosted,c->locked,
-                owner.desktopSource.CanRecycle(paths),!paths.empty(),c->transparent,moveTargets,canDetach);
+                owner.desktopSource.CanRecycle(paths),!paths.empty(),c->transparent,moveTargets,canDetach,
+                tabId!=organizer::DefaultCollectionId);
             menu=false;Gdiplus::GdiplusShutdown(token);
-            if(command==1){if(ContentId()==tabId)owner.Close(*this,true);}
+            if(command==1||command==LumeWidgetMenu::OrganizerDeleteCollection){
+                if(ContentId()==tabId)Command(command);
+            }
             else if(command==LumeWidgetMenu::OrganizerDetachTab){
                 if(ContentId()==tabId&&organizer::Tabs(owner.state,id).size()>1){
                     const auto b=window.Bounds();
@@ -1302,6 +1306,7 @@ struct OrganizerSession::Impl {
             if(message==WM_COMMAND){
                 const auto command=LOWORD(w);
                 if(command==CheckFocus||command==MergeCommand||command==LumeWidgetMenu::OrganizerMaterialNone||
+                    command==LumeWidgetMenu::OrganizerDeleteCollection||
                     (command>=1&&command<=LumeWidgetMenu::OrganizerDeleteIcon)){Command(command);return 0;}
             }
             if(message==WM_CTLCOLOREDIT&&editor&&reinterpret_cast<HWND>(l)==editor){
@@ -1692,19 +1697,23 @@ struct OrganizerSession::Impl {
     std::vector<SettingsInstance> SettingsInstances()const{
         std::vector<SettingsInstance> instances;
         for(const auto& host:state.collections){
-            if(!host.parent.empty()||!host.enabled)continue;
+            if(!host.parent.empty()||!host.enabled||host.windowHidden)continue;
             for(const auto* tab:organizer::Tabs(state,host.id)){
                 if(tab->enabled)instances.push_back({&host,tab});
             }
         }
         return instances;
     }
-    // The window whose settings the page shows: the chosen one while it is on
-    // the desktop, else the one holding the default collection.
+    // Prefer the selected visible host, then the default host.
     const organizer::Collection* Shown()const{
-        if(const auto* chosen=organizer::Find(state,selectedHost);chosen&&chosen->parent.empty()&&chosen->enabled)return chosen;
+        if(const auto* chosen=organizer::Find(state,selectedHost);
+            chosen&&chosen->parent.empty()&&chosen->enabled&&!chosen->windowHidden)return chosen;
         const auto* host=organizer::Host(state,organizer::DefaultCollectionId);
-        return host?host:organizer::Find(state,organizer::DefaultCollectionId);
+        if(host&&!host->windowHidden)return host;
+        const auto visible=std::find_if(state.collections.begin(),state.collections.end(),[](const auto& collection){
+            return collection.parent.empty()&&collection.enabled&&!collection.windowHidden;
+        });
+        return visible==state.collections.end()?host:&*visible;
     }
     uint32_t SelectedGlassScope()const{
         const auto* shown=Shown();
@@ -1728,7 +1737,7 @@ struct OrganizerSession::Impl {
             else c.glassSlot=0;
         }
         for(auto& c:state.collections){
-            if(!c.parent.empty()||c.glassSlot||&c==primary||!c.enabled)continue;
+            if(!c.parent.empty()||c.glassSlot||&c==primary||!c.enabled||c.windowHidden)continue;
             for(int slot=1;slot<=organizer::MaxGlassSlot;++slot){
                 if(used[static_cast<std::size_t>(slot)])continue;
                 used[static_cast<std::size_t>(slot)]=true;c.glassSlot=slot;glassSlotsAssigned=true;
@@ -1756,8 +1765,10 @@ struct OrganizerSession::Impl {
         nlohmann::json collections=nlohmann::json::array();
         for(const auto& c:state.collections){
             const auto* owner=organizer::Host(state,c.id);
-            collections.push_back({{"id",c.id},{"title",c.title},{"enabled",c.enabled},
-                {"running",owner&&Handle(owner->id)!=nullptr},{"count",c.items.size()}});
+            nlohmann::json row={{"id",c.id},{"title",c.title},{"enabled",c.enabled},
+                {"running",owner&&Handle(owner->id)!=nullptr},{"count",c.items.size()}};
+            if(c.parent.empty()&&c.windowHidden)row["windowHidden"]=true;
+            collections.push_back(std::move(row));
         }
         nlohmann::json value={{"version",1},{"type","organizer-state"},{"enabled",item?item->enabled:false},
             {"running",Running()},{"locked",host?host->locked:false},{"material",host&&host->transparent?"none":host&&host->frosted?"frosted-glass":"liquid-glass"},
@@ -1823,7 +1834,7 @@ struct OrganizerSession::Impl {
         if(!enabled)desktopSource.Stop();
         for(auto it=entries.begin();it!=entries.end();){
             const auto* c=organizer::Find(state,it->first);const bool host=c&&c->parent.empty();
-            if(!enabled||!host||!c->enabled)it->second->Stop();
+            if(!enabled||!host||!c->enabled||c->windowHidden)it->second->Stop();
             // A merged or deleted host may be the caller further up this
             // window's stack; keep the object alive until the next Apply.
             if(!host){retired.push_back(std::move(it->second));it=entries.erase(it);}else ++it;
@@ -1832,13 +1843,16 @@ struct OrganizerSession::Impl {
         PlaceDesktopDefaults();
         AssignGlassSlots();
         for(const auto& collection:state.collections){
-            if(!collection.enabled||!collection.parent.empty())continue;
+            if(!collection.enabled||!collection.parent.empty()||collection.windowHidden)continue;
             auto& entry=entries[collection.id];if(!entry)entry=std::make_unique<Entry>(*this,collection.id);
             entry->window.SetGlassScope(lume::platform::windows::glass_scope::ForInstance(
                 lume::platform::windows::glass_scope::Organizer,static_cast<uint32_t>(collection.glassSlot)));
             if(!entry->Configure())return false;
         }
-        if(automaticDesktop&&!desktopSource.Start())return false;
+        if(automaticDesktop){
+            if(Running())return desktopSource.Start();
+            desktopSource.Stop();
+        }
         return true;
     }
     bool Restore(){if(stopped)return false;
@@ -2058,6 +2072,24 @@ struct OrganizerSession::Impl {
         if(stopped||applying)return State(true,false);
         if(!doc.contains("action")||!doc.at("action").is_string()){error="invalid";return State(true,false);}
         const auto& action=doc.at("action").get_ref<const std::string&>();
+        if(action=="show-collection"){
+            const auto value=doc.find("collectionId");
+            if(doc.size()!=4||value==doc.end()||!value->is_string()){
+                error="invalid";return State(true,false);
+            }
+            const auto& id=value->get_ref<const std::string&>();
+            const auto* root=organizer::Find(state,organizer::DefaultCollectionId);
+            const auto* host=organizer::Find(state,id);
+            if(!root||!root->enabled||!host||!host->parent.empty()||!host->enabled||!host->windowHidden){
+                error="invalid";return State(true,false);
+            }
+            const bool saved=Apply([&](auto& s){organizer::Find(s,id)->windowHidden=false;});
+            if(saved){
+                selectedHost=id;
+                if(glassChanged)glassChanged();
+            }
+            return State(true,saved);
+        }
         const auto hasItem=[&](const std::string& id){
             for(const auto& c:state.collections)
                 for(const auto& entry:c.items)if(entry.id==id)return true;
@@ -2355,7 +2387,7 @@ struct OrganizerSession::Impl {
             // Window actions belong to the host, whichever tab is visible.
             auto* c=organizer::Find(s,entry.id);
             switch(action){
-                case WidgetAction::Close:c->enabled=false;break;
+                case WidgetAction::Close:break;
                 case WidgetAction::Lock:c->locked=!c->locked;break;
                 case WidgetAction::Bounds:c->bounds=Stored(*c,entry,bounds);break;
                 case WidgetAction::Reset:{
@@ -2429,12 +2461,24 @@ struct OrganizerSession::Impl {
         const bool ok=Apply([&](auto& s){organizer::DetachTab(s,tabId,bounds);});
         Publish(!ok);
     }
-    // Closing the default collection hides every box as before. Any other
-    // box is deleted (after confirmation when it holds items); its icons can
-    // first be moved to the default box. Source files are never touched.
-    void Close(Entry& entry,bool fromMenu=false){
+    // The native close action hides the host and its tabs. The catalog toggle
+    // owns the module-wide enabled flag, even when this is the default host.
+    void Close(Entry& entry){
         if(stopped||applying)return;
-        const auto* tab=entry.Collection();if(!tab)return;
+        const auto hostId=entry.id;
+        const auto* host=organizer::Find(state,hostId);
+        if(!host||!host->parent.empty()||host->windowHidden)return;
+        const auto* shown=Shown();
+        const bool settingsChanged=shown&&shown->id==hostId;
+        const bool saved=Apply([&](auto& s){organizer::Find(s,hostId)->windowHidden=true;});
+        if(saved&&settingsChanged&&glassChanged)glassChanged();
+        Publish(!saved);
+    }
+    // Explicit deletion keeps its confirmation and optional icon transfer.
+    // Source files are never touched.
+    void DeleteCollection(Entry& entry){
+        if(stopped||applying)return;
+        const auto* tab=entry.Collection();if(!tab||tab->id==organizer::DefaultCollectionId)return;
         const std::string tabId=tab->id,hostId=entry.id;
         const auto confirm=[&](const wchar_t* text,const wchar_t* title,UINT style){
             applying=true;
@@ -2444,18 +2488,10 @@ struct OrganizerSession::Impl {
             return !stopped&&found!=entries.end()&&found->second.get()==&entry&&organizer::Find(state,tabId)
                 ?answer:IDCANCEL;
         };
-        if(tabId==organizer::DefaultCollectionId){
-            if(fromMenu&&confirm(L"停用后，桌面上的所有收纳盒都会隐藏。可在设置中重新开启，收纳内容和原文件都会保留。",
-                L"停用图标收纳",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
-            const bool ok=Apply([](auto& s){organizer::Find(s,organizer::DefaultCollectionId)->enabled=false;});
-            Publish(!ok);return;
-        }
         int choice=IDNO;
         if(tab->items.empty()){
-            if(fromMenu){
-                const auto text=L"要删除空收纳盒“"+Wide(tab->title)+L"”吗？";
-                if(confirm(text.c_str(),L"删除此收纳盒",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
-            }
+            const auto text=L"要删除空收纳盒“"+Wide(tab->title)+L"”吗？";
+            if(confirm(text.c_str(),L"删除此收纳盒",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
         }else{
             const auto* root=organizer::Find(state,organizer::DefaultCollectionId);
             const auto target=Wide(root?root->title:u8"桌面收纳");

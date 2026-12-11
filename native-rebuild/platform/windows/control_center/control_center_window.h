@@ -31,7 +31,7 @@ class ControlCenterWindow final {
     // The panel follows the Dock's material: Lume liquid or frosted glass,
     // or an opaque dark panel for "none".
     enum class Material { Liquid, Frosted, None };
-    enum class Section { Full, Wifi, Bluetooth, Volume, Brightness };
+    enum class Section { Full, Wifi, Bluetooth, Volume, Brightness, Hotspot, Airplane, Tray };
     ControlCenterWindow();
     explicit ControlCenterWindow(std::shared_ptr<control_center::PanelWorker> worker, std::function<bool(HWND,const wchar_t*)> openSettings = {});
     ~ControlCenterWindow();
@@ -44,11 +44,9 @@ class ControlCenterWindow final {
     bool ToggleSection(Section section, HINSTANCE instance, HWND owner, RECT anchor,
                        Material material = Material::Liquid, dock::Edge edge = dock::Edge::Bottom);
     void SetStatusObserver(std::function<void(const ControlCenterStatus&)> observer);
+    void SetTrayReveal(std::function<bool()> reveal);
     ControlCenterStatus Status() const;
     void RefreshStatus(HINSTANCE instance, HWND owner, Material material = Material::Liquid);
-    void ToggleHotspot(HINSTANCE instance, HWND owner, Material material = Material::Liquid);
-    void ToggleAirplane(HINSTANCE instance, HWND owner, Material material = Material::Liquid);
-    void OpenTrayOverflow(HINSTANCE instance, HWND owner, RECT anchor, Material material = Material::Liquid);
     void OpenSystemSettings(HWND owner);
     // Read one system snapshot asynchronously into a hidden lightweight HWND.
     // No browser/canvas/material is created and no hidden polling is retained.
@@ -65,6 +63,7 @@ class ControlCenterWindow final {
     std::shared_ptr<control_center::PanelWorker> worker_;
     std::function<bool(HWND,const wchar_t*)> openSettings_;
     std::function<void(const ControlCenterStatus&)> statusObserver_;
+    std::function<bool()> revealTray_;
     ControlCenterStatus cachedStatus_;
 };
 }  // namespace lume::platform::windows

@@ -214,7 +214,8 @@ int main(int argc,char** argv){
         SendMessageW(center.Handle(),WM_ACTIVATEAPP,FALSE,0);Pump();Check(!center.IsOpen(),"switching applications dismisses the panel");
         Wait([&]{return !queue->Running();},"dismissal releases worker binding");
         for (const auto section : {ControlCenterWindow::Section::Wifi, ControlCenterWindow::Section::Bluetooth,
-                                   ControlCenterWindow::Section::Volume, ControlCenterWindow::Section::Brightness}) {
+                                   ControlCenterWindow::Section::Volume, ControlCenterWindow::Section::Brightness,
+                                   ControlCenterWindow::Section::Hotspot, ControlCenterWindow::Section::Airplane}) {
             Check(center.ToggleSection(section, GetModuleHandleW(nullptr), owner, RECT{500,800,540,840},
                                        ControlCenterWindow::Material::None) && center.IsOpen(),
                   "single-purpose control popup opens");
@@ -226,6 +227,14 @@ int main(int argc,char** argv){
                                        ControlCenterWindow::Material::None) && !center.IsOpen(),
                   "second toggle closes single-purpose popup");
         }
+        trayCalls = 0;
+        Check(center.ToggleSection(ControlCenterWindow::Section::Tray, GetModuleHandleW(nullptr), owner,
+                                   RECT{500,800,540,840}, ControlCenterWindow::Material::None), "Dock opens tray popup");
+        Wait([&]{return trayCalls.load()==1;}, "tray popup tries the system overflow immediately");
+        Pump(60);
+        Check(center.IsOpen(), "tray popup provides feedback when Windows cannot open overflow");
+        Click(center.Handle(),60,125);
+        Wait([&]{return trayCalls.load()==2&&!center.IsOpen();}, "tray popup retry dismisses on success");
         Wait([&]{return !queue->Running();},"single-purpose popup closes cleanly");
         Check(Children()==children,"native center creates no browser child processes");
     }

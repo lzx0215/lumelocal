@@ -1,4 +1,5 @@
 #include "apps/shell/organizer_session.h"
+#include "core/organizer/desktop_organization.h"
 #include "platform/windows/organizer/organizer_text.h"
 #include "platform/windows/organizer/organizer_view.h"
 #include "platform/windows/organizer/organizer_icons.h"
@@ -418,6 +419,83 @@ int EditorMaterial(){
     return 0;
 }
 }
+int IndependentClose(){
+    using ui::PageCommand;using namespace platform::windows;
+    const std::string inboxId="00000000-0000-4000-8000-000000000502";
+    const std::string desktopItem="00000000-0000-4000-8000-000000000503";
+    const std::string inboxItem="00000000-0000-4000-8000-000000000504";
+    const std::string filesItem="00000000-0000-4000-8000-000000000505";
+    auto state=organizer::DesktopDefaults();
+    Expect(organizer::CreateCollection(state,inboxId,organizer::NewEntriesTitle,
+        organizer::Bounds{320,100,300,300})==organizer::Change::Changed,"create the independent new entries window");
+    state.newEntries.collection=inboxId;state.newEntries.seeded=true;
+    auto* desktop=organizer::Find(state,"default");
+    auto* inbox=organizer::Find(state,inboxId);
+    desktop->transparent=true;inbox->transparent=true;
+    desktop->items.push_back({desktopItem,R"(C:\LumeOrganizerRegression\Desktop.exe)","Desktop.exe",organizer::ItemKind::File});
+    inbox->items.push_back({inboxItem,R"(C:\LumeOrganizerRegression\New.txt)","New.txt",organizer::ItemKind::File});
+    const auto filesId=organizer::Tabs(state,"default").at(1)->id;
+    organizer::Find(state,filesId)->items.push_back({filesItem,R"(C:\LumeOrganizerRegression\Existing.txt)",
+        "Existing.txt",organizer::ItemKind::File});
+    organizer::SyncGroups(state);
+    const auto expectContents=[&](const organizer::State& value){
+        const auto* primary=organizer::Find(value,"default");
+        const auto* adjacent=organizer::Find(value,inboxId);
+        const auto* filesTab=organizer::Find(value,filesId);
+        Expect(primary&&primary->items.size()==1&&primary->items.front().id==desktopItem&&
+            organizer::Tabs(value,"default").size()==2&&filesTab&&filesTab->items.size()==1&&
+            filesTab->items.front().id==filesItem&&adjacent&&adjacent->items.size()==1&&
+            adjacent->items.front().id==inboxItem&&value.newEntries.collection==inboxId,
+            "window visibility preserves the Desktop tabs, all references and the inbox role");
+    };
+    Files files;std::string encoded;
+    Expect(organizer::Encode(state,encoded),"encode the independent desktop and new entries fixtures");
+    files.data["independent-close.json"]=encoded;
+    {
+        std::wstring notification;
+        shell::OrganizerSession session(GetModuleHandleW(nullptr),"independent-close.json",
+            [&](const auto& snapshot,bool){notification=snapshot;},[]{},&files);
+        Expect(session.Restore(),"restore both desktop organizer windows");
+        const auto originalDesktop=session.Handle();
+        const auto originalInbox=session.Handle(inboxId);
+        Expect(originalDesktop&&originalInbox&&originalDesktop!=originalInbox,"desktop and new entries own separate HWNDs");
+        SendMessageW(originalDesktop,WM_CLOSE,0,0);Pump();
+        Expect(!session.Handle()&&!IsWindow(originalDesktop)&&session.Handle(inboxId)==originalInbox&&
+            IsWindow(originalInbox)&&session.Running(),"closing Desktop keeps the same New Entries window alive");
+        const auto closed=nlohmann::json::parse(OrganizerUtf8(notification));
+        const auto& rows=closed.at("collections");
+        const auto row=[&](const std::string& id){return std::find_if(rows.begin(),rows.end(),
+            [&](const auto& item){return item.at("id")==id;});};
+        const auto primaryRow=row("default"),inboxRow=row(inboxId);
+        Expect(closed.at("enabled")==true&&closed.at("running")==true&&primaryRow!=rows.end()&&
+            primaryRow->value("windowHidden",false)&&primaryRow->at("running")==false&&inboxRow!=rows.end()&&
+            !inboxRow->value("windowHidden",false)&&inboxRow->at("running")==true,
+            "notification reports the hidden desktop window while the organizer stays enabled");
+        expectContents(session.Snapshot());
+        session.Shutdown();Pump();
+    }
+    {
+        shell::OrganizerSession session(GetModuleHandleW(nullptr),"independent-close.json",{},[]{},&files);
+        Expect(session.Restore()&&!session.Handle()&&session.Handle(inboxId),"restart preserves independent visibility");
+        expectContents(session.Snapshot());
+        const auto originalInbox=session.Handle(inboxId);
+        const auto reopened=session.HandleCommand(LR"({"version":1,"scope":"organizer","action":"show-collection","collectionId":"default"})");
+        Expect(reopened&&nlohmann::json::parse(OrganizerUtf8(*reopened)).at("saved")==true&&
+            session.Handle()&&session.Handle(inboxId)==originalInbox,"reopening Desktop preserves the other window's identity");
+        const auto originalDesktop=session.Handle();
+        SendMessageW(originalInbox,WM_COMMAND,1,0);Pump();
+        Expect(!session.Handle(inboxId)&&!IsWindow(originalInbox)&&session.Handle()==originalDesktop,
+            "closing New Entries from its own menu leaves Desktop alive");
+        expectContents(session.Snapshot());
+        session.HandlePage(PageCommand::OrganizerDisable);
+        Expect(!session.Running()&&!IsWindow(originalDesktop),"master disable still stops all organizer windows");
+        session.HandlePage(PageCommand::OrganizerEnable);
+        Expect(session.Running()&&session.Handle()&&!session.Handle(inboxId),"master enable respects each window's saved visibility");
+        expectContents(session.Snapshot());
+        session.Shutdown();Pump();
+    }
+    return 0;
+}
 int GroupedClose(){
     using ui::PageCommand;using namespace platform::windows;
     {
@@ -435,11 +513,13 @@ int GroupedClose(){
         session.HandlePage(PageCommand::OrganizerEnable);
         Expect(session.Running()&&session.Handle(host),"grouped organizer can reenable without losing its tabs");
         SendMessageW(session.Handle(host),WM_COMMAND,1,0);Pump();
-        Expect(!session.Running()&&!session.Handle(host)&&!organizer::Find(session.Snapshot(),"default")->enabled,
-            "right-click close command on default child tab stops every organizer window");
+        Expect(!session.Running()&&!session.Handle(host)&&organizer::Find(session.Snapshot(),"default")->enabled&&
+            organizer::Find(session.Snapshot(),host)->windowHidden&&organizer::Tabs(session.Snapshot(),host).size()==2,
+            "closing a grouped window keeps its default child and leaves the module enabled");
         organizer::Store store(groupedFiles,OrganizerPathKey);
-        Expect(!organizer::Find(store.Load("grouped-close.json").value,"default")->enabled,
-            "right-click close remains disabled when reloaded");
+        const auto loaded=store.Load("grouped-close.json");
+        Expect(organizer::Find(loaded.value,"default")->enabled&&organizer::Find(loaded.value,host)->windowHidden,
+            "grouped window visibility survives reload independently of the default child");
         session.Shutdown();
     }
     return 0;
@@ -1224,10 +1304,11 @@ int main(int argc,char** argv){
         const auto result=EditorMaterial();CoUninitialize();return result;
     }
     if(argc==2&&std::string(argv[1])=="--grouped-close"){const auto result=GroupedClose();CoUninitialize();return result;}
+    if(argc==2&&std::string(argv[1])=="--independent-close"){const auto result=IndependentClose();CoUninitialize();return result;}
     if(argc==2&&std::string(argv[1])=="--batch-drop"){const auto result=BatchDrop();CoUninitialize();return result;}
     if(argc==2&&std::string(argv[1])=="--large-collection"){const auto result=LargeCollection();CoUninitialize();return result;}
     if(argc==2&&std::string(argv[1])=="--classification-rules"){const auto result=ClassificationRules();CoUninitialize();return result;}
-    Expect(argc==1,"Usage: lume-organizer-session-test [--cross-organizer-drop|--material-unavailable|--material-feedback|--editor-material|--grouped-close|--batch-drop|--large-collection|--selection-dismiss|--delete-confirmation|--classification-rules]");
+    Expect(argc==1,"Usage: lume-organizer-session-test [--cross-organizer-drop|--material-unavailable|--material-feedback|--editor-material|--grouped-close|--independent-close|--batch-drop|--large-collection|--selection-dismiss|--delete-confirmation|--classification-rules]");
     Expect(OrganizerPathKey(u8"C:\\ÉCOLE.TXT")==OrganizerPathKey(u8"c:\\école.txt"),"Unicode path identity");
     Expect(OrganizerSearchKey(u8"ＡＢＣ　报告")=="abc "+std::string(u8"报告"),"NFKC search matching");
     {
@@ -1331,12 +1412,13 @@ int main(int argc,char** argv){
         SendMessageW(session.Handle(),WM_CLOSE,0,0);
         Expect(!session.Handle()&&!session.Running()&&notifications>0&&OrganizerIconCache::ActiveWorkers()==0,
             "native close releases window, icon worker and notifies host");
-        Expect(!organizer::Find(session.Snapshot(),"default")->enabled,"native close persisted disabled");
+        Expect(organizer::Find(session.Snapshot(),"default")->enabled&&
+            organizer::Find(session.Snapshot(),"default")->windowHidden,"native close hides the window and preserves the module switch");
         session.Shutdown();Expect(!session.HandlePage(PageCommand::OrganizerEnable),"shutdown cannot revive");
     }
     {
         shell::OrganizerSession session(GetModuleHandleW(nullptr),"organizer.json",{},[]{},&files);
-        Expect(session.Restore()&&!session.Running()&&organizer::Find(session.Snapshot(),"default")->items.size()==2,"references reload while disabled");
+        Expect(session.Restore()&&!session.Running()&&organizer::Find(session.Snapshot(),"default")->items.size()==2,"references reload while the window is hidden");
     }
     {
         auto state=organizer::Defaults();
@@ -1674,8 +1756,9 @@ int main(int argc,char** argv){
         const auto emptyId=session.Snapshot().collections.back().id;
         Expect(emptyId!=secondId&&session.Handle(emptyId),"a further empty box is created");
         SendMessageW(session.Handle(emptyId),WM_CLOSE,0,0);Pump();
-        Expect(session.Handle()&&session.Handle(secondId)&&!organizer::Find(session.Snapshot(),emptyId),
-            "closing an empty extra box deletes it instead of hiding it forever");
+        const auto* closed=organizer::Find(session.Snapshot(),emptyId);
+        Expect(session.Handle()&&session.Handle(secondId)&&!session.Handle(emptyId)&&closed&&closed->windowHidden,
+            "closing an empty extra box hides just that window and keeps it available to reopen");
         session.Shutdown();Pump();
         Expect(OrganizerIconCache::ActiveWorkers()==0,"interaction session shutdown releases all icon workers");
     }

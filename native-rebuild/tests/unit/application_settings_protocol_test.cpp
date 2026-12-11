@@ -33,6 +33,17 @@ int main() {
             Check(!ParseApplicationSettingsPageJson(std::wstring(L"{\"version\":1,\"scope\":\"app-settings\",\"action\":\"")+
                 action+L"\",\"value\":"+value+L"}"),"reject invalid scale commands");
     }
+    for (const int percent : {90, 100, 130}) {
+        const auto command = ParseApplicationSettingsPageJson(
+            LR"({"version":1,"scope":"app-settings","action":"fontScale","value":)" + std::to_wstring(percent) + L"}");
+        Check(command && command->action == ApplicationSettingsAction::FontScale && command->fontScalePercent == percent,
+              "font scale is delivered independently of interface scale");
+    }
+    for (const auto* value : {L"89", L"131", L"100.5", L"true", L"\"100\"", L"null", L"18446744073709551615"}) {
+        Check(!ParseApplicationSettingsPageJson(
+            std::wstring(LR"({"version":1,"scope":"app-settings","action":"fontScale","value":)") + value + L"}"),
+            "invalid font scale commands are rejected");
+    }
     for (const auto* action : {L"snapshot"}) {
         Check(ParseApplicationSettingsPageJson(std::wstring(L"{\"version\":1,\"scope\":\"app-settings\",\"action\":\"") +
             action + L"\"}").has_value(), "read-only actions contain no value");

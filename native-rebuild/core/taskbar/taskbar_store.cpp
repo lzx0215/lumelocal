@@ -4,6 +4,14 @@
 
 namespace lume::taskbar {
 using Json = nlohmann::json;
+const char* BackgroundStyleName(BackgroundStyle style) {
+    switch (style) {
+        case BackgroundStyle::Transparent: return "transparent";
+        case BackgroundStyle::Tinted: return "tinted";
+        case BackgroundStyle::Frosted: return "frosted";
+    }
+    return "";
+}
 const char* ErrorName(Error error) {
     switch (error) {
         case Error::None: return "";
@@ -49,6 +57,7 @@ const char* ModeName(Mode mode) {
 namespace {
 bool Valid(const Record& r) {
     if (r.appearances.size() > MaxTaskbars || r.hiddenTaskbars.size() > MaxTaskbars ||
+        !*BackgroundStyleName(r.preferences.backgroundStyle) ||
         (r.preferences.hideBehavior != HideBehavior::AutoHide && r.preferences.hideBehavior != HideBehavior::FullyHidden)) return false;
     for (std::size_t i = 0; i < r.hiddenTaskbars.size(); ++i) {
         const auto& a = r.hiddenTaskbars[i];
@@ -79,8 +88,9 @@ bool Encode(const Record& r, std::string& out) {
         {"window", a.window}, {"process", a.process}, {"processCreated", a.processCreated},
         {"extendedStyle", a.extendedStyle}, {"colorKey", a.colorKey}, {"alpha", a.alpha},
         {"layeredFlags", a.layeredFlags}, {"visible", a.visible}});
-    const auto text = Json{{"version", 2}, {"enabled", r.preferences.enabled},
+    const auto text = Json{{"version", 3}, {"enabled", r.preferences.enabled},
         {"transparentTaskbar", r.preferences.transparentTaskbar}, {"autoHideTaskbar", r.preferences.autoHideTaskbar},
+        {"backgroundStyle", BackgroundStyleName(r.preferences.backgroundStyle)},
         {"hideBehavior", r.preferences.hideBehavior == HideBehavior::FullyHidden ? "fully-hidden" : "auto-hide"},
         {"hiddenTaskbars", std::move(hidden)},
         {"ownsAutoHide", r.ownsAutoHide}, {"originalAutoHide", r.originalAutoHide},
@@ -102,10 +112,17 @@ bool Decode(std::string_view text, Record& out) {
     const auto data = Json::parse(text.begin(), text.end(), callback, false);
     if (duplicate || data.is_discarded() || !data.is_object() ||
         !data.contains("version") || !data["version"].is_number_unsigned()) return false;
-    const bool legacy = data["version"] == 1;
-    if (!(legacy ? data.size() == 8 : data["version"] == 2 && data.size() == 10)) return false;
+    const auto version = data["version"].get<std::uint64_t>();
+    if (version < 1 || version > 3 || data.size() != (version == 1 ? 8u : version == 2 ? 10u : 11u)) return false;
     Record r;
-    if (!legacy) {
+    if (version == 3) {
+        const auto style = data.find("backgroundStyle");
+        if (style == data.end() || !style->is_string()) return false;
+        if (*style == BackgroundStyleName(BackgroundStyle::Tinted)) r.preferences.backgroundStyle = BackgroundStyle::Tinted;
+        else if (*style == BackgroundStyleName(BackgroundStyle::Frosted)) r.preferences.backgroundStyle = BackgroundStyle::Frosted;
+        else if (*style != BackgroundStyleName(BackgroundStyle::Transparent)) return false;
+    }
+    if (version >= 2) {
         const auto behavior = data.find("hideBehavior");
         if (behavior == data.end() || !behavior->is_string() ||
             (*behavior != "auto-hide" && *behavior != "fully-hidden")) return false;

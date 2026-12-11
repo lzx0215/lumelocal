@@ -1,9 +1,11 @@
 #include "platform/windows/organizer/organizer_icon_client.h"
 #include "platform/windows/organizer/organizer_icons.h"
 #include "platform/windows/organizer/shell_open.h"
+#include "platform/windows/windows_settings.h"
 #include <windows.h>
 #include <shobjidl.h>
 #include <shellapi.h>
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
@@ -57,7 +59,7 @@ void Word(std::ostream& out,unsigned value) {
 void Dword(std::ostream& out,unsigned value) {
     Word(out,value&65535);Word(out,value>>16);
 }
-void WriteIcon(const std::filesystem::path& path) {
+void WriteIcon(const std::filesystem::path& path,bool withCpuZPlate=false) {
     std::ofstream out(path,std::ios::binary);Check(out.good(),"create isolated multi-resolution icon");
     constexpr unsigned sides[]{32,64,128,256};
     Word(out,0);Word(out,1);Word(out,4);
@@ -76,7 +78,9 @@ void WriteIcon(const std::filesystem::path& path) {
         // cannot satisfy the high-resolution color/shape assertions below.
         for(unsigned y=0;y<side;++y)for(unsigned x=0;x<side;++x) {
             const bool transparent=x<side/8||y<side/8||x>=side*7/8||y>=side*7/8;
-            Dword(out,transparent?0:(side==32?0xffff3322u:0xff22bb66u));
+            const auto color=withCpuZPlate?(transparent?0xff361380u:0xffffffffu):
+                (transparent?0:(side==32?0xffff3322u:0xff22bb66u));
+            Dword(out,color);
         }
         for(unsigned byte=0;byte<maskBytes;++byte)out.put('\0');
     }
@@ -215,6 +219,27 @@ void VerifyShortcutPixels(const std::wstring& target,const std::wstring& fixture
     }
     Check(folder&&!folder->pixels.empty(),"folders still use their Shell image");
 }
+void VerifyTransparentAppArtwork(const std::wstring& fixture,const std::atomic_bool& cancelled) {
+    IconFiles files(std::filesystem::temp_directory_path()/
+        (L"lume-organizer-app-artwork-"+std::to_wstring(GetCurrentProcessId())));
+    const auto iconPath=files.directory/L"cpuz-plate-fixture.ico";
+    WriteIcon(iconPath,true);
+    OrganizerIconExtractor production;
+    OrganizerIconExtractor classicCpuZ(fixture);
+    const auto original=production.Read(iconPath.wstring(),cancelled);
+    Check(original&&(original->pixels.front()>>24)==255,"unknown app icons keep their own opaque artwork");
+    const auto stripped=classicCpuZ.Read(iconPath.wstring(),cancelled);
+    Check(stripped&&stripped->pixels.front()==0,"CPU-Z plate becomes transparent");
+    const auto center=stripped->pixels[stripped->width*(stripped->height/2)+stripped->width/2];
+    Check(center==0xff8755c7u,"CPU-Z keeps a visible purple chip on transparent pixels");
+
+    const auto settings=std::filesystem::path(WindowsSettingsImage());
+    if(std::filesystem::is_regular_file(settings.parent_path()/L"images"/L"logo.targetsize-256_altform-unplated.png")) {
+        const auto gear=production.Read(settings.wstring(),cancelled);
+        Check(gear&&gear->width==256&&gear->height==256&&gear->pixels.front()==0&&gear->pixels.back()==0,
+              "Settings uses the operating system's unplated gear artwork");
+    }
+}
 int ProbeIcons(const std::filesystem::path& output) {
     int count=0;auto** args=CommandLineToArgvW(GetCommandLineW(),&count);
     if(!args)return 2;
@@ -296,6 +321,7 @@ int main(int argc,char**) {
     std::atomic_bool cancelled{false};
     Check(SUCCEEDED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED)),"COM for isolated shortcut fixture");
     VerifyShortcutPixels(actual,fixture,cancelled);
+    VerifyTransparentAppArtwork(fixture,cancelled);
     CoUninitialize();
     Check(OrganizerIconExtractor::ActiveHosts()==0,"disabled extraction has no child");
     {

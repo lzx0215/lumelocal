@@ -64,11 +64,30 @@ const wchar_t* SettingsUri(const std::string& page) {
     if (page == "wifi") return L"ms-settings:network-wifi";
     if (page == "bluetooth") return L"ms-settings:bluetooth";
     if (page == "hotspot") return L"ms-settings:network-mobilehotspot";
+    if (page == "airplane") return L"ms-settings:network-airplanemode";
+    if (page == "taskbar") return L"ms-settings:taskbar";
     if (page == "sound") return L"ms-settings:sound";
     if (page == "display") return L"ms-settings:display";
     if (page == "home") return L"ms-settings:";
     if (page == "wifi-more") return L"ms-settings:network-wifisettings";
     return nullptr;
+}
+bool OpenWindowsTray(const Json& request) {
+    if(request.value("waitForTaskbar",false)){
+        // Explorer sets WS_VISIBLE before sliding the taskbar into the display.
+        // Its off-screen chevron cannot be invoked until the slide completes.
+        const auto onScreen=[]{
+            const auto tray=FindWindowW(L"Shell_TrayWnd",nullptr);
+            RECT bounds{},inside{};
+            MONITORINFO monitor{sizeof(monitor)};
+            return IsWindowVisible(tray)&&GetWindowRect(tray,&bounds)&&
+                GetMonitorInfoW(MonitorFromWindow(tray,MONITOR_DEFAULTTONEAREST),&monitor)&&
+                IntersectRect(&inside,&bounds,&monitor.rcMonitor)&&EqualRect(&inside,&bounds);
+        };
+        const auto deadline=GetTickCount64()+1600;
+        while(!onScreen()&&GetTickCount64()<deadline)Sleep(20);
+    }
+    return cc::OpenTrayOverflow({request.value("x",0),request.value("y",0)});
 }
 
 // One worker thread runs every system call in order; consecutive slider
@@ -85,16 +104,19 @@ struct Worker {
     ULONGLONG joinDeadline = 0;
     std::optional<bool> trayResult;
     unsigned trayRequest=0;
+    std::string failedToggle;
     std::string Execute(cc::PanelWorker::Generation current,const cc::PanelWorker::Job& job) {
-            if(generation!=current){generation=current;display.clear();view.clear();joining.clear();joinStatus.clear();joinDeadline=0;trayResult.reset();trayRequest=0;pairResult.clear();}
+            if(generation!=current){generation=current;display.clear();view.clear();joining.clear();joinStatus.clear();joinDeadline=0;trayResult.reset();trayRequest=0;pairResult.clear();failedToggle.clear();}
             bool full = false;
             const auto& v = job.value;
             if (job.key == "refresh") full = v.is_boolean() && v.get<bool>();
-            else if (job.key == "tray" && v.is_object()) {trayResult=cc::OpenTrayOverflow({v.value("x",0),v.value("y",0)});trayRequest=v.value("request",0u);}
+            else if (job.key == "tray" && v.is_object()) {trayResult=OpenWindowsTray(v);trayRequest=v.value("request",0u);}
             else if (job.key == "wifi" && v.is_boolean()) cc::SetRadio(true, v.get<bool>());
             else if (job.key == "bluetooth" && v.is_boolean()) cc::SetRadio(false, v.get<bool>());
-            else if (job.key == "airplane" && v.is_boolean()) cc::SetAirplane(v.get<bool>());
-            else if (job.key == "hotspot" && v.is_boolean()) cc::SetHotspot(v.get<bool>());
+            else if ((job.key == "airplane" || job.key == "hotspot") && v.is_boolean()) {
+                const bool ok = job.key == "airplane" ? cc::SetAirplane(v.get<bool>()) : cc::SetHotspot(v.get<bool>());
+                failedToggle = ok ? std::string{} : job.key;
+            }
             else if (job.key == "volume" && v.is_number_integer()) cc::SetVolume(v.get<int>());
             else if (job.key == "mute" && v.is_boolean()) cc::SetMute(v.get<bool>());
             else if (job.key == "output" && v.is_string()) cc::SetOutput(Wide(v.get<std::string>()));
@@ -125,6 +147,7 @@ struct Worker {
             const auto state = cc::Read(display, full);
             display = state.display;
             auto encoded = Encode(state);
+            if (!failedToggle.empty()) encoded["failedToggle"] = failedToggle;
             if(trayResult){encoded["trayResult"]=*trayResult;encoded["trayRequest"]=trayRequest;}
             char accent[8]{};
             std::snprintf(accent, sizeof(accent), "#%06x", static_cast<unsigned>(cc::AccentColor() & 0xffffff));
@@ -168,9 +191,10 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
     std::shared_ptr<cc::PanelWorker> worker;
     std::shared_ptr<cc::PanelWorker> trayWorker;
     std::function<bool(HWND,const wchar_t*)> openSettings;
+    std::function<bool()> revealTray;
     std::function<void(const ControlCenterStatus&)> statusObserver;
     bool settingsFailed=false;
-    bool trayBusy=false,trayFailed=false;
+    bool trayBusy=false,trayFailed=false,trayRevealed=false;
     unsigned trayRequest=0;
     cc::PanelWorker::Generation workerGeneration=0;
     cc::PanelWorker::Generation trayGeneration=0;
@@ -236,10 +260,12 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
     void BindWorker(){
         if(!workerGeneration)workerGeneration=worker->Bind([weak=weak_from_this()](auto generation){const auto self=weak.lock();return self&&self->window&&!self->closing&&PostMessageW(self->window,kState,static_cast<WPARAM>(generation),0)!=FALSE;});
     }
-    void OpenTray(){
+    void OpenTray(bool waitForTaskbar=false){
         trayFailed=false;
         trayBusy=true;
-        Json request={{"x",(anchor.left+anchor.right)/2},{"y",anchor.top-MulDiv(kGap,static_cast<int>(Dpi()),96)},{"request",++trayRequest}};
+        Json request={{"x",(anchor.left+anchor.right)/2},{"y",anchor.top-MulDiv(kGap,static_cast<int>(Dpi()),96)},
+                      {"request",++trayRequest},{"waitForTaskbar",waitForTaskbar}};
+        trayRevealed=waitForTaskbar;
         if(!trayWorker){PushBackground("tray",std::move(request));return;}
         if(!trayGeneration)trayGeneration=trayWorker->Bind([weak=weak_from_this()](auto generation){const auto self=weak.lock();return self&&self->window&&PostMessageW(self->window,kTrayState,static_cast<WPARAM>(generation),0)!=FALSE;});
         if(!trayWorker->Push(trayGeneration,{"tray",std::move(request)})){trayBusy=false;trayFailed=true;}
@@ -247,6 +273,10 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
     void TrayCompleted(const Json& value){
         if(!trayBusy||!value.contains("trayResult")||value.value("trayRequest",0u)!=trayRequest)return;
         trayBusy=false;trayFailed=!value.value("trayResult",false);
+        if(trayFailed&&!trayRevealed&&revealTray){
+            const auto taskbar=FindWindowW(L"Shell_TrayWnd",nullptr);
+            if(taskbar&&!IsWindowVisible(taskbar)&&revealTray()){OpenTray(true);return;}
+        }
         if(!trayFailed&&shown)Close();
     }
     void ReadState(bool forceFull=false){
@@ -314,9 +344,10 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
     int TargetHeight()const{
         if(section==Section::Full)return 432;
         if(section==Section::Wifi||section==Section::Bluetooth)return 360;
+        if(section==Section::Hotspot||section==Section::Airplane||section==Section::Tray)return 160;
         const auto choices=Group(section==Section::Volume?"audio":"brightness").value(section==Section::Volume?"outputs":"displays",Json::array());
         const int rows=std::min<int>(static_cast<int>(choices.size()),5);
-        return 116+(rows?rows*40+12:36);
+        return rows?128+rows*40:112;
     }
     void Place(){
         if(!window)return;const int dpi=static_cast<int>(Dpi());
@@ -397,7 +428,7 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
         Panel({16,y,boxW,40},14,available?.06f:.04f);
         const bool muted=std::string(key)=="volume"&&Value("mute",info.value("muted",false)).get<bool>();
         Glyph(muted?"muted":glyph,28,y+10,available?1.f:.45f);
-        if(!available){Text(std::string(key)=="volume"?T(L"没有可用的音频输出",L"No audio output"):T(L"当前显示器不支持调节亮度",L"Brightness unavailable"),{62,y,boxW-56.f,40},12,.45f);return;}
+        if(!available){Text(!fresh?T(L"正在读取…",L"Loading…"):std::string(key)=="volume"?T(L"没有可用的音频输出",L"No audio output"):T(L"当前显示器不支持调节亮度",L"Brightness unavailable"),{62,y,boxW-56.f,40},12,.45f);return;}
         const int value=std::clamp(Value(key,info.value(std::string(key)=="volume"?"volume":"level",0)).get<int>(),0,100);
         canvas->Rounded({64,y+17,trackW,6},3,0xffffff,.18f);canvas->Rounded({64,y+17,trackW*value/100.f,6},3,Accent());
         canvas->Ellipse({55+trackW*value/100.f,y+11,18,18},0xffffff);Text(std::to_wstring(value)+L"%",{static_cast<float>(widthDip)-72.f,y,44,40},12,.7f,false,WidgetTextAlign::Right);
@@ -473,12 +504,8 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
         const std::string activeId=group.value(volume?"output":"display",std::string{});
         const int total=static_cast<int>(choices.size()),visible=std::min(5,total);
         scroll=std::clamp(scroll,0,std::max(0,total-visible));
+        if(!total)return;
         Text(volume?T(L"输出设备",L"Output device"):T(L"显示器",L"Display"),{16,106,boxW,22},12,.68f);
-        if(!total){
-            Text(!fresh?T(L"正在读取…",L"Loading…"):volume?T(L"未找到音频输出设备",L"No audio output devices"):T(L"当前显示器不支持调节",L"No adjustable displays"),
-                 {16,130,boxW,30},12,.45f,false,WidgetTextAlign::Center);
-            return;
-        }
         for(int i=0;i<visible;++i){
             const auto& item=choices[static_cast<std::size_t>(i+scroll)];
             const auto id=item.value("id",std::string{});
@@ -489,6 +516,34 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
             Text(Wide(item.value("name",std::string{})),{26,y,boxW-20.f,34},12.5f,1.f,selected);
             Hit({16,y,boxW,34},volume?"output":"display",id,fresh);
         }
+    }
+    void RadioSection(bool hotspot){
+        const char* key=hotspot?"hotspot":"airplane";
+        const auto title=hotspot?T(L"移动热点",L"Mobile hotspot"):T(L"飞行模式",L"Airplane mode");
+        const bool available=Available(key),on=On(key),waiting=pending.count(key)!=0;
+        const auto reason=Group(key).value("reason",std::string{});
+        const auto message=!fresh?T(L"正在读取状态…",L"Reading status…"):
+            waiting?T(L"正在应用…",L"Applying…"):
+            state.value("failedToggle",std::string{})==key?T(L"Windows 未能更改此项",L"Windows couldn't change this setting"):
+            available?(on?T(L"已开启",L"On"):T(L"已关闭",L"Off")):
+            reason=="no-network"?T(L"需要可共享的网络连接",L"No connection to share"):
+            reason=="policy"?T(L"已被 Windows 策略禁用",L"Blocked by Windows policy"):
+            reason=="hardware"?T(L"当前网卡不支持热点",L"The network adapter does not support hotspots"):
+            T(L"此设备上不可用",L"Unavailable on this device");
+        Text(title,{16,16,210,32},16,1,true);
+        Button({static_cast<float>(widthDip)-88.f,16,72,32},on?T(L"关闭",L"Turn off"):T(L"开启",L"Turn on"),key,!on,available&&!waiting);
+        Text(message,{16,53,static_cast<float>(widthDip)-32.f,34},13,.8f);
+        Button({16,106,static_cast<float>(widthDip)-32.f,36},
+               settingsFailed?T(L"设置未能打开，重试",L"Couldn't open Settings. Retry"):T(L"打开 Windows 设置",L"Open Windows Settings"),
+               "settings",key);
+    }
+    void TraySection(){
+        Text(T(L"系统托盘图标",L"Notification icons"),{16,16,270,32},16,1,true);
+        const auto message=trayBusy?T(L"正在打开 Windows 托盘…",L"Opening Windows notification icons…"):
+            T(L"Windows 未能打开隐藏图标",L"Windows couldn't open hidden icons");
+        Text(message,{16,53,static_cast<float>(widthDip)-32.f,34},13,.8f);
+        Button({16,106,100,36},T(L"重试",L"Retry"),"tray",{},!trayBusy);
+        Button({128,106,static_cast<float>(widthDip)-144.f,36},T(L"任务栏设置",L"Taskbar settings"),"settings","taskbar");
     }
     void ChangePage(std::string target){
         page=std::move(target);picker.clear();scroll=0;settingsFailed=false;
@@ -501,6 +556,8 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
         canvas->Rounded({0,0,width,height},kCornerRadius,UseGlass()?0x000000:0x1e1e22,UseGlass()?.004f:1.f);
         hits.clear();
         if(section==Section::Volume||section==Section::Brightness)DeviceSection(section==Section::Volume);
+        else if(section==Section::Hotspot||section==Section::Airplane)RadioSection(section==Section::Hotspot);
+        else if(section==Section::Tray)TraySection();
         else if(page.empty())Main();
         else Details(height);
         if(focus>=0&&static_cast<std::size_t>(focus)<hits.size()){const auto r=hits[static_cast<std::size_t>(focus)].rect;canvas->Line(r.x,r.y+r.height-2,r.x+r.width,r.y+r.height-2,0x8ea5ff,1,2);}
@@ -625,6 +682,7 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
         const auto target=window;ShowWindow(target,SW_SHOW);if(closing||!IsWindow(target))return false;SetForegroundWindow(target);
         if(!shown)return true;WatchOutside();ReadState();
         if(!page.empty())Push("view",page);
+        if(section==Section::Tray){OpenTray();Render();}
         SetTimer(target,kRefreshTimer,2000,nullptr);
         if(UseGlass()){SetTimer(target,kContactTimer,33,nullptr);if(!SetTimer(target,kMaterialStartTimer,1200,nullptr))Fallback();else CheckMaterial();}
         return true;
@@ -678,6 +736,7 @@ struct ControlCenterWindow::Impl : std::enable_shared_from_this<Impl> {
         case kTrayState:if(self->trayGeneration&&static_cast<cc::PanelWorker::Generation>(wp)==self->trayGeneration){
             self->TrayCompleted(Json::parse(self->trayWorker->Take(self->trayGeneration),nullptr,false));if(self->shown)self->Render();}return 0;
         case kState:if(self->workerGeneration&&static_cast<cc::PanelWorker::Generation>(wp)==self->workerGeneration){const auto value=Json::parse(self->worker->Take(self->workerGeneration),nullptr,false);if(value.is_object()){self->state=value;self->fresh=self->haveState=true;
+            const auto failed=value.value("failedToggle",std::string{});if(!failed.empty())self->pending.erase(failed);
             self->TrayCompleted(value);self->NotifyStatus();
             if(self->shown){
                 if((self->section==Section::Volume||self->section==Section::Brightness)&&self->TargetHeight()!=self->heightDip)self->Place();
@@ -706,12 +765,13 @@ bool ControlCenterWindow::Create(HINSTANCE instance,HWND owner,RECT anchor,Mater
     if(!worker_){
         static const auto tray=std::make_shared<cc::PanelWorker>([](auto,const cc::PanelWorker::Job& job){
             const auto& value=job.value;
-            return Json{{"trayResult",cc::OpenTrayOverflow({value.value("x",0),value.value("y",0)})},{"trayRequest",value.value("request",0u)}}.dump();
+            return Json{{"trayResult",OpenWindowsTray(value)},{"trayRequest",value.value("request",0u)}}.dump();
         });
         state->trayWorker=tray;
     }
     WNDCLASSEXW wc{sizeof(wc)};wc.hInstance=instance;wc.lpfnWndProc=Impl::Proc;wc.lpszClassName=kClass;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
     state->openSettings=openSettings_;
+    state->revealTray=revealTray_;
     if(!RegisterClassExW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
     const auto window=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST|WS_EX_LAYERED,kClass,english?L"Lume control center":L"Lume 控制中心",WS_POPUP,0,0,1,1,owner,nullptr,instance,state.get());
     if(!window)return false;impl_=state;window_layer::Register(window,window_layer::Kind::ExplicitTool,owner);
@@ -741,27 +801,14 @@ void ControlCenterWindow::SetStatusObserver(std::function<void(const ControlCent
         if(statusObserver_)statusObserver_(status);
     };
 }
+void ControlCenterWindow::SetTrayReveal(std::function<bool()> reveal){
+    revealTray_=std::move(reveal);
+    if(impl_)impl_->revealTray=revealTray_;
+}
 ControlCenterStatus ControlCenterWindow::Status()const{return cachedStatus_;}
 void ControlCenterWindow::RefreshStatus(HINSTANCE instance,HWND owner,Material look){
     if(!Prewarm(instance,owner,look)||!impl_)return;
     impl_->ReadState(false);
-}
-void ControlCenterWindow::ToggleHotspot(HINSTANCE instance,HWND owner,Material look){
-    if(!Prewarm(instance,owner,look)||!impl_)return;
-    const auto s=impl_->BuildStatus();
-    if(s.ready&&!s.hotspotAvailable)return;
-    impl_->PushBackground("hotspot",!s.hotspotOn);
-}
-void ControlCenterWindow::ToggleAirplane(HINSTANCE instance,HWND owner,Material look){
-    if(!Prewarm(instance,owner,look)||!impl_)return;
-    const auto s=impl_->BuildStatus();
-    if(s.ready&&!s.airplaneAvailable)return;
-    impl_->PushBackground("airplane",!s.airplaneOn);
-}
-void ControlCenterWindow::OpenTrayOverflow(HINSTANCE instance,HWND owner,RECT anchor,Material look){
-    if(!Prewarm(instance,owner,look)||!impl_)return;
-    impl_->anchor=anchor;
-    impl_->OpenTray();
 }
 void ControlCenterWindow::OpenSystemSettings(HWND owner){
     const auto launch=openSettings_?openSettings_:LaunchSettings;

@@ -25,6 +25,9 @@ bool CloseProgram(const std::string& executable);
 // Taskbar-style windows in first-seen order, each marked minimized or not.
 std::vector<dock::ProgramWindow> ProgramWindows();
 std::vector<dock::ProgramWindow> ProgramWindowsFor(const std::string& executable);
+struct RecentDocument { std::wstring title, path; };
+// Windows Recent destinations for the explicit app identity, if one is available.
+std::vector<RecentDocument> RecentDocuments(const std::string& shortcut, std::uint64_t window, unsigned limit);
 // Restores and focuses a window; a window already in front is minimized.
 bool ActivateWindow(std::uint64_t handle, bool animateActivation = false);
 // Selecting a preview always restores/focuses; it never toggles minimization.

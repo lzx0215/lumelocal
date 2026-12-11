@@ -16,9 +16,10 @@ public:
     Error ReadAutoHide(bool& value) override { value = hide; return Error::None; }
     Error SetAutoHide(bool value) override { hide = value; return Error::None; }
     Error ReadClassic(std::vector<Appearance>&) override { return Error::Unsupported; }
-    Error MakeTransparent(const Appearance&) override { return Error::Unsupported; }
+    Error ApplyBackground(const Appearance&, BackgroundStyle) override { return Error::Unsupported; }
     RestoreResult RestoreAppearance(const Appearance&) override { return RestoreResult::Failed; }
     Error StartCore() override { core = true; return Error::None; }
+    Error RefreshBackground(BackgroundStyle) override { return Error::None; }
     bool CoreAlive() const override { return core; }
     Error StopCore(bool) override { core = false; return Error::None; }
 };

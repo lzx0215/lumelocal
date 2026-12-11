@@ -145,7 +145,10 @@ const componentSettings=createComponentSettingsController({
   },
 });
 // A per-style key such as "pulse.barWidth" becomes v1|spectrum|pulse|barWidth|N.
-const unmountRanges=mountSettingsRanges(content,(scope,key,value)=>request(scope,...key.split('.'),value));
+const unmountRanges=mountSettingsRanges(content,(scope,key,value)=>{
+  if(scope==='app-settings'&&key==='fontScale')return applicationSettings.setFontScale(value);
+  return request(scope,...key.split('.'),value);
+});
 const todoBoards=mountTodoBoards(content,{bridge});
 let islandNotificationTimeout=null;
 function sendIslandNotificationCommand(command){

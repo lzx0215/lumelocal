@@ -159,6 +159,7 @@ export function wallpaperError(error) {
     "WALLPAPER_PLAYER_MISSING":t("应用视频壁纸需要本地播放器 wallpaper-runtime/mpv.exe","Video wallpaper playback requires the local wallpaper-runtime/mpv.exe player."),
     "MPV_EXECUTABLE_NOT_FOUND":t("播放器不可用，请检查安装文件","Player unavailable. Check the installation files."),
     "WALLPAPER_FILE_MISSING":t("文件已丢失，请重新导入","File missing. Import it again."),
+    "WALLPAPER_IMPORT_PICKER":t("无法打开文件选择窗口，请重试","Could not open the file picker. Please try again."),
     "WALLPAPER_IMPORT_PATH":t("请选择本机磁盘上的文件。网络路径、目录链接和云占位文件不能导入。","Choose a file on a local drive. Network locations, linked folders and cloud placeholders cannot be imported."),
     "WALLPAPER_LOCAL_ONLY":t("此版本仅使用本地壁纸","This edition uses local wallpapers only."),
     "WALLPAPER_IMPORT_MISSING":t("文件已丢失，请重新选择文件","File missing. Select the file again."),

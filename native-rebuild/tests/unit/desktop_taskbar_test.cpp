@@ -15,7 +15,7 @@ void Check(bool value,const char* reason) {
 }
 // The real WebView, controller, store and worker run. This explicit private
 // system port prevents a page-protocol test from modifying Explorer.
-struct Fixture {std::atomic_bool hidden{false},core{false},fullyHidden{false},observedFullHide{false};std::atomic_uint acquired{0},released{0};};
+struct Fixture {std::atomic_bool hidden{false},core{false},fullyHidden{false},observedFullHide{false};std::atomic_uint acquired{0},released{0},hideWrites{0};};
 class Port final:public taskbar::ITaskbarPort {
 public:
     explicit Port(Fixture& fixture):fixture(fixture){}
@@ -25,7 +25,7 @@ public:
     }
     void Release()override{if(owns){++fixture.released;owns=false;}}
     taskbar::Error ReadAutoHide(bool& value)override{value=fixture.hidden;return taskbar::Error::None;}
-    taskbar::Error SetAutoHide(bool value)override{fixture.hidden=value;return taskbar::Error::None;}
+    taskbar::Error SetAutoHide(bool value)override{++fixture.hideWrites;fixture.hidden=value;return taskbar::Error::None;}
     taskbar::Error ReadVisibility(std::vector<taskbar::Visibility>& out)override{
         taskbar::Visibility value;value.window=10;value.process=20;value.processCreated=30;
         out={value};return taskbar::Error::None;
@@ -33,9 +33,10 @@ public:
     taskbar::Error Hide(const taskbar::Visibility&)override{fixture.fullyHidden=true;fixture.observedFullHide=true;return taskbar::Error::None;}
     taskbar::RestoreResult RestoreVisibility(const taskbar::Visibility&)override{fixture.fullyHidden=false;return taskbar::RestoreResult::Restored;}
     taskbar::Error ReadClassic(std::vector<taskbar::Appearance>&)override{return taskbar::Error::Unsupported;}
-    taskbar::Error MakeTransparent(const taskbar::Appearance&)override{return taskbar::Error::Unsupported;}
+    taskbar::Error ApplyBackground(const taskbar::Appearance&,taskbar::BackgroundStyle)override{return taskbar::Error::Unsupported;}
     taskbar::RestoreResult RestoreAppearance(const taskbar::Appearance&)override{return taskbar::RestoreResult::Failed;}
     taskbar::Error StartCore()override{fixture.core=true;return taskbar::Error::None;}
+    taskbar::Error RefreshBackground(taskbar::BackgroundStyle)override{return taskbar::Error::None;}
     bool CoreAlive()const override{return fixture.core;}
     taskbar::Error StopCore(bool)override{fixture.core=false;return taskbar::Error::None;}
 private:
@@ -48,13 +49,15 @@ struct Probe {
     nlohmann::json latest;
     int stage=0;
     ULONGLONG deadline=0,closedAt=0;
-    bool observedApplying=false,observedActive=false;
+    bool observedApplying=false,observedBackgroundOnly=false;
     void Message(const std::wstring& text) {
         const auto message=nlohmann::json::parse(text.begin(),text.end(),nullptr,false);
         if(message.is_discarded()||message.value("type","")!="taskbar-state")return;
         latest=message;
         observedApplying=observedApplying||message.value("applying",false);
-        observedActive=observedActive||(message.value("running",false)&&message.value("transparentTaskbar",false));
+        if(!message.value("applying",true)&&message.value("running",false)&&message.value("transparentTaskbar",false)&&
+           !message.value("autoHideTaskbar",true)&&fixture->core&&!fixture->hideWrites)
+            observedBackgroundOnly=true;
     }
     void Tick() {
         if(GetTickCount64()>deadline) {
@@ -64,10 +67,10 @@ struct Probe {
         if(!latest.is_object())return;
         const bool settled=!latest.value("applying",true)&&latest.value("error","unknown").empty();
         if(stage==0&&app->ManagerReady()&&settled&&latest.value("enabled",false)&&
-           latest.value("running",false)&&!latest.value("transparentTaskbar",true)&&!latest.value("autoHideTaskbar",true)) {
-            Check(observedApplying&&observedActive,"page sees asynchronous application and running acknowledgement");
-            Check(!fixture->core&&!fixture->hidden&&fixture->observedFullHide&&!fixture->fullyHidden,
-                  "dropdown full hiding, return to auto-hide and switch off reached native port");
+           latest.value("running",false)&&!latest.value("transparentTaskbar",true)&&latest.value("autoHideTaskbar",false)) {
+            Check(observedApplying&&observedBackgroundOnly,"home background switch never activates the dormant hide setting");
+            Check(!fixture->core&&fixture->hidden&&fixture->hideWrites==1&&fixture->observedFullHide&&!fixture->fullyHidden,
+                  "home background switch leaves the selected hide behavior and native auto-hide untouched");
             Check(!app->ClockRunning()&&!app->CalendarRunning(),"system feature has no unrelated widget side effects");
             stage=1;closedAt=GetTickCount64();app->CloseManager();
         } else if(stage==1&&!app->ManagerHandle()&&GetTickCount64()-closedAt>800) {
@@ -75,8 +78,8 @@ struct Probe {
             stage=2;app->Open(shell::ManagerPage::Taskbar);
         } else if(stage==2&&app->ManagerReady()&&settled&&!latest.value("enabled",true)&&
                   !latest.value("running",true)&&!latest.value("pendingRecovery",true)) {
-            Check(!fixture->core&&!fixture->hidden&&fixture->acquired==fixture->released,
-                  "reopened page disable releases independent system ownership");
+            Check(!fixture->core&&!fixture->hidden&&fixture->hideWrites==2&&fixture->acquired==fixture->released,
+                  "only the reopened detail page turns auto-hide off and restores system ownership");
             stage=3;app->Exit();
         }
     }
@@ -95,37 +98,40 @@ int main() {
     options.clockPreferencesPath=(root/"clock.json").u8string();
     options.calendarPreferencesPath=(root/"calendar.json").u8string();
     options.taskbarPaths.stateFile=(root/"taskbar.json").u8string();
+    LocalSettingsFileStore files;taskbar::RecordStore store(files);
+    taskbar::Record dormant;
+    dormant.preferences.autoHideTaskbar=true;
+    dormant.preferences.hideBehavior=taskbar::HideBehavior::FullyHidden;
+    dormant.preferences.backgroundStyle=taskbar::BackgroundStyle::Frosted;
+    Check(store.Save(options.taskbarPaths.stateFile,dormant),"seed disabled legacy preferences with both options remembered");
     options.verification=true;
     options.verificationTaskbar=[&](const auto&,const auto&){return std::make_unique<Port>(fixture);};
     options.onMessage=[&](const auto& message){probe.Message(message);};
     options.readyScript=LR"JS((()=>{
-      let mode=null,step=0;
+      let step=0;
+      const ready=el=>el&&!el.disabled&&el.getAttribute('aria-disabled')!=='true';
+      const checked=el=>el.getAttribute('aria-checked')==='true';
       const act=()=>{
+        const open=document.querySelector('[data-open="taskbar"]');
+        const home=open?.closest('.Card')?.querySelector('[role="switch"]');
+        const background=document.querySelector('[data-settings-scope="taskbar"] [data-action="taskbar-transparent"]');
+        const hide=document.querySelector('[data-action="taskbar-autoHide"]');
+        const back=document.querySelector('[data-action="back"]');
         if(step===0){
-          const enabled=document.querySelector('.Card [data-action="taskbar-toggle"]');
-          if(!enabled){document.querySelector('[data-action="back"]')?.click();return;}
-          if(enabled.disabled||enabled.getAttribute('aria-disabled')==='true')return;
-          mode=enabled.getAttribute('aria-checked')==='true'?'disable':'enable';
-          step=1;enabled.click();return;
+          if(!ready(background)||!ready(hide)||checked(background))return;
+          if(checked(hide)){step=9;hide.click();return;} // Reopened while only hiding is on.
+          if(back){step=1;back.click();}return;
         }
-        if(step===1){
-          const enabled=document.querySelector('.Card [data-action="taskbar-toggle"]');
-          if(!enabled||enabled.disabled||enabled.getAttribute('aria-disabled')==='true'||
-             enabled.getAttribute('aria-checked')!==(mode==='enable'?'true':'false'))return;
-          step=2;document.querySelector('[data-open="taskbar"]').click();return;
-        }
-        if(mode==='disable')return;
-        const transparency=document.querySelector('[data-action="taskbar-transparent"]');
-        const autoHide=document.querySelector('[data-action="taskbar-autoHide"]');
-        if(step===2&&autoHide&&!autoHide.disabled&&autoHide.getAttribute('aria-disabled')!=='true'){step++;autoHide.click();return;}
-        if(step===3&&transparency&&!transparency.disabled){step++;transparency.click();return;}
+        if(step===1&&ready(home)&&!checked(home)){step++;home.click();return;}
+        if(step===2&&ready(home)&&checked(home)){step++;open.click();return;}
+        if(step===3&&ready(hide)&&!checked(hide)&&checked(background)){step++;hide.click();return;}
         const behavior=document.querySelector('#taskbar-hide-behavior');
-        if((step===4||step===5)&&behavior&&!behavior.disabled&&behavior.getAttribute('aria-disabled')!=='true'){
-          const value=step===4?'fully-hidden':'auto-hide';step++;
-          behavior.click();
-          document.querySelector(`[data-select-owner="taskbar-hide-behavior"][data-select-value="${value}"]`).click();return;
+        if(step===4&&ready(behavior)&&ready(hide)&&checked(hide)){
+          step++;behavior.click();
+          document.querySelector('[data-select-owner="taskbar-hide-behavior"][data-select-value="auto-hide"]').click();return;
         }
-        if(step===6&&autoHide&&!autoHide.disabled&&autoHide.getAttribute('aria-disabled')!=='true'){step++;autoHide.click();}
+        if(step===5&&ready(hide)&&checked(hide)){step++;back.click();return;}
+        if(step===6&&ready(home)&&checked(home)){step++;home.click();return;}
       };
       const observer=new MutationObserver(act);
       observer.observe(document.querySelector('#content'),{subtree:true,childList:true,attributes:true});
@@ -137,11 +143,12 @@ int main() {
     const auto timer=SetTimer(nullptr,0,40,Observe);Check(timer!=0,"taskbar integration deadline timer");
     const int result=app.Run();KillTimer(nullptr,timer);active=nullptr;
     Check(result==0&&probe.stage==3&&!app.ManagerHandle(),"taskbar actual manager close and reopen cycle");
-    LocalSettingsFileStore files;taskbar::RecordStore store(files);
     const auto saved=store.Load((root/"taskbar.json").u8string());
     Check(saved.state==taskbar::LoadState::Loaded&&!saved.record.preferences.enabled&&
           !saved.record.preferences.transparentTaskbar&&!saved.record.preferences.autoHideTaskbar&&
-          !taskbar::HasRecovery(saved.record),"acknowledged settings and completed recovery persisted");
+          saved.record.preferences.backgroundStyle==taskbar::BackgroundStyle::Frosted&&
+          saved.record.preferences.hideBehavior==taskbar::HideBehavior::AutoHide&&
+          !taskbar::HasRecovery(saved.record),"acknowledged settings, retained background style and completed recovery persisted");
     Check(!fixture.hidden&&!fixture.core&&fixture.acquired==fixture.released,"private system port restored");
     return passed?0:1;
 }

@@ -125,6 +125,7 @@ bool Service::Save(const Preferences& preferences, bool saveAutostart, bool rest
                  decoded.preferences.uiTheme != preferences.uiTheme ||
                  decoded.preferences.gamePrograms != preferences.gamePrograms ||
                  decoded.preferences.interfaceScale != preferences.interfaceScale ||
+                 decoded.preferences.fontScale != preferences.fontScale ||
                  decoded.preferences.autostart != autostartIntent_)) {
                 Fail("preferences-save");
                 return false;
@@ -200,6 +201,13 @@ bool Service::SetInterfaceScale(int percent) {
     if (percent < 50 || percent > 75) { Fail("interface-scale-invalid"); return false; }
     auto next = state_.preferences;
     next.interfaceScale = percent;
+    return Save(next);
+}
+bool Service::SetFontScale(int percent) {
+    if (!Ready()) return false;
+    if (percent < MinFontScale || percent > MaxFontScale) { Fail("font-scale-invalid"); return false; }
+    auto next = state_.preferences;
+    next.fontScale = percent;
     return Save(next);
 }
 bool Service::RollbackStartup(const StartupEntry& entry, const StartupEntry& expected) {

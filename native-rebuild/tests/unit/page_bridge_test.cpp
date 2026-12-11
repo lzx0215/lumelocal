@@ -93,13 +93,50 @@ void TestExactVersionedCommands() {
            "animation reset keeps the selected engine and restores its parameters");
     const auto taskbar=lume::ui::TaskbarPreferencesForPage(ParsePageCommand(L"v1|taskbar|transparent|false"),{});
     Expect(taskbar&&!taskbar->transparentTaskbar&&!taskbar->autoHideTaskbar&&!taskbar->enabled,
-           "taskbar appearance setting does not implicitly enable the module or alter auto-hide");
+           "turning the background off leaves a fresh taskbar inactive");
     const auto hidden=lume::ui::TaskbarPreferencesForPage(ParsePageCommand(L"v1|taskbar|hideBehavior|fully-hidden"),*taskbar);
     Expect(hidden&&hidden->hideBehavior==lume::taskbar::HideBehavior::FullyHidden&&!hidden->enabled&&
            !hidden->transparentTaskbar&&!hidden->autoHideTaskbar,"hide behavior changes only its own preference");
-    const auto reset=lume::ui::TaskbarPreferencesForPage(PageCommand::TaskbarReset,*hidden);
+    const auto tinted=lume::ui::TaskbarPreferencesForPage(ParsePageCommand(L"v1|taskbar|backgroundStyle|tinted"),*hidden);
+    Expect(tinted&&tinted->backgroundStyle==lume::taskbar::BackgroundStyle::Tinted&&!tinted->enabled&&
+           !tinted->transparentTaskbar&&!tinted->autoHideTaskbar&&tinted->hideBehavior==hidden->hideBehavior,
+           "background style changes only its own preference");
+    const auto frosted=lume::ui::TaskbarPreferencesForPage(ParsePageCommand(L"v1|taskbar|backgroundStyle|frosted"),*tinted);
+    Expect(frosted&&frosted->backgroundStyle==lume::taskbar::BackgroundStyle::Frosted,"taskbar accepts frosted background");
+    Expect(ParsePageCommand(L"v1|taskbar|backgroundStyle|transparent")==PageCommand::TaskbarBackgroundTransparent&&
+           ParsePageCommand(L"v1|taskbar|backgroundStyle|liquid-glass")==PageCommand::Invalid&&
+           ParsePageCommand(L"v1|taskbar|backgroundStyle|tinted|extra")==PageCommand::Invalid,
+           "taskbar accepts only supported background style messages");
+    const auto reset=lume::ui::TaskbarPreferencesForPage(PageCommand::TaskbarReset,*frosted);
     Expect(reset&&reset->hideBehavior==lume::taskbar::HideBehavior::AutoHide&&!reset->enabled&&
-           reset->transparentTaskbar&&!reset->autoHideTaskbar,"reset enables transparency and disables auto-hide");
+           reset->transparentTaskbar&&!reset->autoHideTaskbar&&
+           reset->backgroundStyle==lume::taskbar::BackgroundStyle::Transparent,
+           "reset restores transparent background and disables auto-hide");
+    for (bool enabled : {false, true}) for (bool background : {false, true}) for (bool hiding : {false, true}) {
+        lume::taskbar::Preferences old;
+        old.enabled=enabled; old.transparentTaskbar=background; old.autoHideTaskbar=hiding;
+        old.hideBehavior=lume::taskbar::HideBehavior::FullyHidden;
+        old.backgroundStyle=lume::taskbar::BackgroundStyle::Frosted;
+        for (bool turnOn : {false, true}) {
+            const auto appearance=lume::ui::TaskbarPreferencesForPage(
+                turnOn ? PageCommand::TaskbarTransparentOn : PageCommand::TaskbarTransparentOff,old);
+            Expect(appearance && appearance->transparentTaskbar==turnOn && appearance->autoHideTaskbar==(enabled&&hiding) &&
+                   appearance->enabled==(turnOn||(enabled&&hiding)) && appearance->hideBehavior==old.hideBehavior &&
+                   appearance->backgroundStyle==old.backgroundStyle,
+                   "background edits preserve effective visibility, even with dormant legacy settings");
+            const auto visibility=lume::ui::TaskbarPreferencesForPage(
+                turnOn ? PageCommand::TaskbarAutoHideOn : PageCommand::TaskbarAutoHideOff,old);
+            Expect(visibility && visibility->autoHideTaskbar==turnOn && visibility->transparentTaskbar==(enabled&&background) &&
+                   visibility->enabled==(turnOn||(enabled&&background)) && visibility->hideBehavior==old.hideBehavior &&
+                   visibility->backgroundStyle==old.backgroundStyle,
+                   "visibility edits preserve the effective background and remembered styles");
+        }
+        const auto defaults=lume::ui::TaskbarPreferencesForPage(PageCommand::TaskbarReset,old);
+        Expect(defaults && defaults->enabled==(enabled&&background) && defaults->transparentTaskbar &&
+               !defaults->autoHideTaskbar && defaults->backgroundStyle==lume::taskbar::BackgroundStyle::Transparent &&
+               defaults->hideBehavior==lume::taskbar::HideBehavior::AutoHide,
+               "reset clears hiding and restores the style while preserving whether the background is active");
+    }
     for (int delay = 3; delay <= 60; ++delay) {
         const auto message = L"v1|icons|delay|" + std::to_wstring(delay);
         Expect(ParsePageCommand(message) ==

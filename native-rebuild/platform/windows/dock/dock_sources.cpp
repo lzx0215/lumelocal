@@ -4,6 +4,7 @@
 #include "platform/windows/organizer/organizer_text.h"
 #include "platform/windows/shell_location.h"
 #include "platform/windows/windows_settings.h"
+#include <appmodel.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -30,6 +31,68 @@ std::wstring KnownFolder(REFKNOWNFOLDERID id) {
 bool EndsWithLnk(const std::wstring& path) {
     return path.size() > 4 && _wcsicmp(path.c_str() + path.size() - 4, L".lnk") == 0;
 }
+std::wstring PropertyAppId(IPropertyStore* properties) {
+    if (!properties) return {};
+    PROPVARIANT value{};
+    std::wstring id;
+    if (SUCCEEDED(properties->GetValue(PKEY_AppUserModel_ID, &value)) && value.vt == VT_LPWSTR && value.pwszVal)
+        id = value.pwszVal;
+    PropVariantClear(&value);
+    return id;
+}
+std::wstring WindowAppId(HWND window) {
+    Microsoft::WRL::ComPtr<IPropertyStore> properties;
+    if (SUCCEEDED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&properties))))
+        return PropertyAppId(properties.Get());
+    return {};
+}
+std::wstring DestinationAppId(const std::wstring& shortcut, HWND window) {
+    if (EndsWithLnk(shortcut)) {
+        Microsoft::WRL::ComPtr<IShellLinkW> link;
+        Microsoft::WRL::ComPtr<IPersistFile> file;
+        Microsoft::WRL::ComPtr<IPropertyStore> properties;
+        if (SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) &&
+            SUCCEEDED(link.As(&file)) && SUCCEEDED(file->Load(shortcut.c_str(), STGM_READ)) && SUCCEEDED(link.As(&properties))) {
+            auto id = PropertyAppId(properties.Get());
+            if (!id.empty()) return id;
+        }
+    }
+    if (!window) return {};
+    auto windowId = WindowAppId(window);
+    if (!windowId.empty()) return windowId;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    const HANDLE process = pid ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid) : nullptr;
+    if (!process) return {};
+    wchar_t id[256]{};
+    UINT32 length = ARRAYSIZE(id);
+    const auto result = GetApplicationUserModelId(process, &length, id);
+    CloseHandle(process);
+    return result == ERROR_SUCCESS ? std::wstring(id) : std::wstring{};
+}
+Microsoft::WRL::ComPtr<IShellItem> DocumentItem(IObjectArray* entries, UINT index) {
+    Microsoft::WRL::ComPtr<IShellItem> item;
+    if (SUCCEEDED(entries->GetAt(index, IID_PPV_ARGS(&item)))) return item;
+
+    // A destination can be a shell link. Only resolve plain document links
+    // when the target itself represents the action shown in this menu.
+    Microsoft::WRL::ComPtr<IShellLinkW> link;
+    wchar_t arguments[2]{};
+    if (FAILED(entries->GetAt(index, IID_PPV_ARGS(&link))) ||
+        FAILED(link->GetArguments(arguments, ARRAYSIZE(arguments))) || arguments[0]) return {};
+    PIDLIST_ABSOLUTE target = nullptr;
+    if (SUCCEEDED(link->GetIDList(&target)) && target)
+        SHCreateItemFromIDList(target, IID_PPV_ARGS(&item));
+    CoTaskMemFree(target);
+    return item;
+}
+std::wstring DisplayName(IShellItem* item, SIGDN kind) {
+    PWSTR value = nullptr;
+    std::wstring result;
+    if (SUCCEEDED(item->GetDisplayName(kind, &value)) && value) result = value;
+    CoTaskMemFree(value);
+    return result;
+}
 std::wstring ImagePath(DWORD pid) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process) return {};
@@ -45,14 +108,7 @@ std::wstring HostedSettings(HWND frame, DWORD hostPid) {
     if (WindowsSettingsImage().empty()) return {};
     // A minimized Settings frame retains its AppUserModelID even when Windows
     // detaches the CoreWindow and suspends the app.
-    Microsoft::WRL::ComPtr<IPropertyStore> properties;
-    if (SUCCEEDED(SHGetPropertyStoreForWindow(frame, IID_PPV_ARGS(&properties)))) {
-        PROPVARIANT id{};
-        const bool settings = SUCCEEDED(properties->GetValue(PKEY_AppUserModel_ID, &id)) &&
-            id.vt == VT_LPWSTR && id.pwszVal && _wcsicmp(id.pwszVal, WindowsSettingsAppId) == 0;
-        PropVariantClear(&id);
-        if (settings) return WindowsSettingsImage();
-    }
+    if (_wcsicmp(WindowAppId(frame).c_str(), WindowsSettingsAppId) == 0) return WindowsSettingsImage();
     struct Search { DWORD host; bool found = false; } search{hostPid};
     EnumChildWindows(frame, [](HWND child, LPARAM data) -> BOOL {
         auto& result = *reinterpret_cast<Search*>(data);
@@ -322,6 +378,32 @@ std::vector<dock::ProgramWindow> ProgramWindowsFor(const std::string& executable
     return result;
 }
 std::vector<dock::ProgramWindow> ProgramWindows() { return ProgramWindowsFor({}); }
+
+std::vector<RecentDocument> RecentDocuments(const std::string& shortcut, std::uint64_t window, unsigned limit) {
+    if (!limit) return {};
+    const auto appId = DestinationAppId(OrganizerWide(shortcut), reinterpret_cast<HWND>(window));
+    if (appId.empty()) return {};
+    Microsoft::WRL::ComPtr<IApplicationDocumentLists> lists;
+    Microsoft::WRL::ComPtr<IObjectArray> documents;
+    if (FAILED(CoCreateInstance(CLSID_ApplicationDocumentLists, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&lists))) ||
+        FAILED(lists->SetAppID(appId.c_str())) || FAILED(lists->GetList(ADLT_RECENT, limit, IID_PPV_ARGS(&documents))))
+        return {};
+    UINT count = 0;
+    if (FAILED(documents->GetCount(&count))) return {};
+    std::vector<RecentDocument> result;
+    std::set<std::string> seen;
+    for (UINT i = 0; i < std::min(count, limit); ++i) {
+        const auto item = DocumentItem(documents.Get(), i);
+        if (!item) continue;
+        const auto path = DisplayName(item.Get(), SIGDN_FILESYSPATH);
+        const auto local = organizer::NormalizeLocalPath(OrganizerUtf8(path));
+        if (!local || !seen.insert(PathKey(*local)).second) continue;
+        auto title = DisplayName(item.Get(), SIGDN_NORMALDISPLAY);
+        if (title.empty()) title = std::filesystem::path(path).filename().wstring();
+        if (!title.empty()) result.push_back({std::move(title), OrganizerWide(*local)});
+    }
+    return result;
+}
 
 namespace {
 bool BringForward(HWND window, bool animateActivation = false);

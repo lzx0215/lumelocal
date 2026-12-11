@@ -72,6 +72,21 @@ RECT DockAppBar::ClampStrip(const RECT& monitorBounds, dock::Edge edge, LONG thi
     return result;
 }
 
+RECT DockAppBar::BackdropRect() const noexcept {
+    if (!active_) return reserved_;
+    // Some maximized windows leave a thin invisible frame inside the work area.
+    // Extend the opaque backing into those pixels without resizing the AppBar.
+    constexpr LONG overlap = 2;
+    auto rect = reserved_;
+    switch (edge_) {
+    case dock::Edge::Top: rect.bottom = std::min(monitorBounds_.bottom, rect.bottom + overlap); break;
+    case dock::Edge::Left: rect.right = std::min(monitorBounds_.right, rect.right + overlap); break;
+    case dock::Edge::Right: rect.left = std::max(monitorBounds_.left, rect.left - overlap); break;
+    default: rect.top = std::max(monitorBounds_.top, rect.top - overlap); break;
+    }
+    return rect;
+}
+
 bool DockAppBar::EnsureHostWindow() {
     if (hwnd_) return true;
     const HINSTANCE module = instance_ ? instance_ : GetModuleHandleW(nullptr);
@@ -116,6 +131,8 @@ bool DockAppBar::Apply(const RECT& monitorBounds, dock::Edge edge, LONG thicknes
     updating_ = true;
     RegisterAppBar();
     if (!registered_) {
+        active_ = false;
+        reserved_ = {};
         updating_ = false;
         return false;
     }
@@ -199,7 +216,7 @@ LRESULT CALLBACK DockAppBar::HostProcedure(HWND hwnd, UINT message, WPARAM w, LP
     }
     if (self->taskbarCreatedMessage_ && message == self->taskbarCreatedMessage_) {
         self->registered_ = false;
-        if (self->active_ && self->onPositionChanged_) self->onPositionChanged_();
+        if (self->onPositionChanged_) self->onPositionChanged_();
         return 0;
     }
     return DefWindowProcW(hwnd, message, w, l);

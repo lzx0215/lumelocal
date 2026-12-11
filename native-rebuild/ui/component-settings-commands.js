@@ -1,4 +1,5 @@
 import {t} from './localization.js';
+import {taskbarDisplayedPreferences} from './system-feature-state.js';
 
 const selects={
   'clock-style':['clock','style'],'clock-material':['clock','material'],
@@ -11,7 +12,8 @@ const selects={
   'todayTodo-material':['todayTodo','material'],'almanac-material':['almanac','material'],
   'weather-material':['weather','material'],'weather-style':['weather','style'],
   'organizer-material':['organizer','material'],'minimize-engine':['minimize','engine'],
-  'taskbar-hide-behavior':['taskbar','hideBehavior'],'radial-material':['radial','material'],
+  'taskbar-background-style':['taskbar','backgroundStyle'],'taskbar-hide-behavior':['taskbar','hideBehavior'],
+  'radial-material':['radial','material'],
   'dock-material':['dock','material'],'dynamicIsland-size':['dynamicIsland','size'],
   'dynamicIsland-material':['dynamicIsland','material'],
 };
@@ -19,12 +21,13 @@ const dockRanges={
   'dock-icon-scale':'iconScale','dock-position':'position',
   'dock-position-offset':'positionOffset',
   'dock-bottom-offset':'bottomOffset','dock-icon-spacing':'iconSpacing',
+  'dock-control-icon-scale':'controlIconScale','dock-control-icon-spacing':'controlIconSpacing',
 };
 import {countdownDays} from './countdown.js';
 const toggles={
   toggle:['clock','enabled','enabled'],
   ...Object.fromEntries(['calendar','performance','spectrum','todayTodo','almanac','weather','pomodoro','countdown','moments',
-    'organizer','icons','taskbar','minimize','radial','dock'].map(scope=>[`${scope}-toggle`,[scope,'enabled','enabled']])),
+    'organizer','icons','minimize','radial','dock'].map(scope=>[`${scope}-toggle`,[scope,'enabled','enabled']])),
   'pomodoro-autoStart':['pomodoro','autoStart','autoStart'],'pomodoro-sound':['pomodoro','sound','sound'],
   'countdown-yearly':['countdown','yearly','yearly'],
   'moments-shuffle':['moments','shuffle','shuffle'],
@@ -38,7 +41,8 @@ const toggles={
   'dock-summon-enabled':['dock','summonEnabled','summonEnabled'],
   'dock-fixed':['dock','fixed','fixed'],
   'icons-autoHide':['icons','autoHide','enableAutoHide'],'icons-restoreOnInput':['icons','restoreOnInput','showIconsOnAnyInput'],
-  'taskbar-transparent':['taskbar','transparent','transparentTaskbar'],'taskbar-autoHide':['taskbar','autoHide','autoHideTaskbar'],
+  'taskbar-toggle':['taskbar','transparent','transparentTaskbar'],'taskbar-transparent':['taskbar','transparent','transparentTaskbar'],
+  'taskbar-autoHide':['taskbar','autoHide','autoHideTaskbar'],
   ...Object.fromEntries(['restore','launch','multiMonitor','unhideTaskbar'].map(key=>[`minimize-${key}`,['minimize',key,key]])),
 };
 const resets=new Map(['calendar','performance','spectrum','todayTodo','almanac','weather',
@@ -62,7 +66,9 @@ export function createComponentSettingsCommands({getState,request,send,showNotic
     action(action) {
       const state=getState();
       if(Object.hasOwn(toggles,action)){
-        const [scope,key,property]=toggles[action];request(scope,key,!state[scope][property]);return true;
+        const [scope,key,property]=toggles[action];
+        const prefs=scope==='taskbar'?taskbarDisplayedPreferences(state):state[scope];
+        request(scope,key,!prefs[property]);return true;
       }
       if(resets.has(action)){const scope=resets.get(action);request(scope,'reset');resetGlass?.(scope);return true;}
       if(action==='reset'){request('clock','reset');resetGlass?.('clock');return true;}

@@ -105,7 +105,7 @@ test('Dock layout controls work through the real page and native protocol',{
         assert.deepEqual(await page.evaluate(()=>({state:structuredClone(dockFixture.state),
           writes:dockFixture.commands.filter(command=>typeof command==='string'&&command.startsWith('v1|dock|'))})),beforeNavigation,
           'sidebar navigation does not save or alter Dock settings');
-        for(const [id,value,field] of [['dock-icon-scale','105','iconScale'],['dock-bottom-offset','80','bottomOffset'],['dock-icon-spacing','24','iconSpacing'],['dock-launchpad-scale','83','launchpadScale'],['dock-launchpad-icon-scale','50','launchpadIconScale']]) {
+        for(const [id,value,field] of [['dock-icon-scale','105','iconScale'],['dock-bottom-offset','80','bottomOffset'],['dock-icon-spacing','64','iconSpacing'],['dock-launchpad-scale','83','launchpadScale'],['dock-launchpad-icon-scale','50','launchpadIconScale']]) {
           await selectTab(tabFor(id));
           await page.locator(`#${id}`).evaluate((input,value)=>{
             input.value=value;
@@ -129,7 +129,7 @@ test('Dock layout controls work through the real page and native protocol',{
         await page.locator('[data-dock-position="center"]').click();
         await page.waitForFunction(()=>window.dockFixture.state.positionMode==='center');
         assert.ok(await page.locator('[data-dock-position-offset-row]').isHidden());
-        for(const [id,value,key] of [['dock-icon-scale','81','iconScale'],['dock-bottom-offset','73','bottomOffset'],['dock-icon-spacing','17','iconSpacing'],['dock-launchpad-scale','97','launchpadScale'],['dock-launchpad-icon-scale','120','launchpadIconScale']]){
+        for(const [id,value,key] of [['dock-icon-scale','81','iconScale'],['dock-bottom-offset','73','bottomOffset'],['dock-icon-spacing','48','iconSpacing'],['dock-launchpad-scale','97','launchpadScale'],['dock-launchpad-icon-scale','120','launchpadIconScale']]){
           await selectTab(tabFor(id));
           const field=page.locator(`#${id}-number`);await field.fill(value);
           assert.equal(await page.locator(`#${id}`).inputValue(),value,'typing previews slider');

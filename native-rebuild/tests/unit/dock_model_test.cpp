@@ -366,7 +366,9 @@ int main() {
             value.order == std::vector<std::string>{R"(C:\Apps\Gamma.lnk)", R"(C:\Apps\Alpha.lnk)"};
     };
     Check(Decode(previousRelease, decoded, key) && preservedPreviousLayout(decoded) &&
-          decoded.summonMode == SummonMode::Shortcut, "1.1.5 keeps the Dock layout and uses its existing shortcut mode");
+          decoded.summonMode == SummonMode::Shortcut && decoded.controlIconScale == decoded.iconScale &&
+          decoded.controlIconSpacing == DefaultControlIconSpacing,
+          "1.1.5 keeps the Dock layout, control size, and existing shortcut mode");
     decoded.summonMode = SummonMode::Edge;
     Check(Encode(decoded, text) && Decode(text, decoded, key) && preservedPreviousLayout(decoded) &&
           decoded.summonMode == SummonMode::Edge, "saving the new Dock mode preserves the old layout and pin order");
@@ -377,9 +379,18 @@ int main() {
     Check(!Decode(std::string("{\"version\":1}\0", 14), decoded, key) && !Decode("not json", decoded, key), "malformed input");
 
     Preferences appearance;
-    appearance.position = 0; appearance.bottomOffset = 160; appearance.iconSpacing = 24;
+    appearance.position = 0; appearance.bottomOffset = 160; appearance.iconSpacing = 64;
     Check(Encode(appearance, text) && Decode(text, decoded, key) && decoded.position == 0 &&
-          decoded.bottomOffset == 160 && decoded.iconSpacing == 24, "Dock position and spacing survive save/reopen");
+          decoded.bottomOffset == 160 && decoded.iconSpacing == 64, "Dock position and spacing survive save/reopen");
+    appearance.iconScale = 83;
+    appearance.controlIconScale = MaxControlIconScale;
+    appearance.controlIconSpacing = MinControlIconSpacing;
+    Check(Encode(appearance, text) && Decode(text, decoded, key) && decoded.iconScale == 83 &&
+          decoded.iconSpacing == 64 && decoded.controlIconScale == MaxControlIconScale &&
+          decoded.controlIconSpacing == MinControlIconSpacing, "app and system button sizes and gaps survive save/reopen independently");
+    Check(Decode(R"({"version":1,"enabled":true,"frosted":false,"pinned":[],"added":[],"iconScale":72,"controlIconSpacing":64})", decoded, key) &&
+          decoded.controlIconScale == 72 && decoded.controlIconSpacing == MaxControlIconSpacing,
+          "a partially upgraded layout retains the existing system buttons size");
     appearance.launchpadScale=83;appearance.launchpadIconScale=50;
     Check(Encode(appearance,text)&&Decode(text,decoded,key)&&decoded.launchpadScale==83&&decoded.launchpadIconScale==50,"launchpad size and icons persist independently");
     for(const auto* invalid:{"\"launchpadScale\":59","\"launchpadScale\":141","\"launchpadIconScale\":49","\"launchpadIconScale\":121","\"launchpadScale\":4294967396"})
@@ -395,8 +406,10 @@ int main() {
           decoded.bottomOffset == 0 && decoded.iconSpacing == 10,
           "older preferences preserve the original Dock layout");
     for (const auto* invalid : {"\"position\":101", "\"position\":-1", "\"positionMode\":3", "\"positionOffset\":51", "\"bottomOffset\":-20",
-                               "\"bottomOffset\":180", "\"iconSpacing\":3", "\"iconSpacing\":25",
+                               "\"bottomOffset\":180", "\"iconSpacing\":3", "\"iconSpacing\":65",
                                "\"iconSpacing\":\"10\"",
+                               "\"controlIconScale\":49", "\"controlIconScale\":121", "\"controlIconScale\":100.5",
+                               "\"controlIconSpacing\":3", "\"controlIconSpacing\":65", "\"controlIconSpacing\":4294967306",
                                "\"lumePosition\":33", "\"lumeVisible\":\"false\""})
         Check(!Decode(std::string("{\"version\":1,\"enabled\":true,\"frosted\":false,\"pinned\":[],\"added\":[],") +
                       invalid + "}", decoded, key), "invalid layout preference is rejected");
@@ -417,15 +430,23 @@ int main() {
               static_cast<PageCommand>(static_cast<int>(PageCommand::DockBottomOffsetFirst) + 160) &&
           lume::ui::ParsePageCommand(L"v1|dock|iconSpacing|24") ==
               static_cast<PageCommand>(static_cast<int>(PageCommand::DockIconSpacingFirst) + 20) &&
+          lume::ui::ParsePageCommand(L"v1|dock|iconSpacing|64") == PageCommand::DockIconSpacingLast &&
           lume::ui::ParsePageCommand(L"v1|dock|iconScale|51") ==
               static_cast<PageCommand>(static_cast<int>(PageCommand::DockIconScaleFirst) + 1) &&
           lume::ui::ParsePageCommand(L"v1|dock|position|075") == PageCommand::Invalid &&
-          lume::ui::ParsePageCommand(L"v1|dock|iconSpacing|25") == PageCommand::Invalid &&
+          lume::ui::ParsePageCommand(L"v1|dock|iconSpacing|65") == PageCommand::Invalid &&
           lume::ui::ParsePageCommand(L"v1|dock|bottomOffset|161") == PageCommand::Invalid,
           "native layout commands accept every integer in range");
     Check(lume::ui::ParsePageCommand(L"v1|dock|launchpadScale|60")==PageCommand::DockLaunchpadScaleFirst&&
         lume::ui::ParsePageCommand(L"v1|dock|launchpadIconScale|120")==PageCommand::DockLaunchpadIconScaleLast&&
         lume::ui::ParsePageCommand(L"v1|dock|launchpadIconScale|121")==PageCommand::Invalid,"launchpad numeric commands enforce separate bounds");
+    Check(lume::ui::ParsePageCommand(L"v1|dock|controlIconScale|50") == PageCommand::DockControlIconScaleFirst &&
+          lume::ui::ParsePageCommand(L"v1|dock|controlIconScale|120") == PageCommand::DockControlIconScaleLast &&
+          lume::ui::ParsePageCommand(L"v1|dock|controlIconScale|121") == PageCommand::Invalid &&
+          lume::ui::ParsePageCommand(L"v1|dock|controlIconSpacing|4") == PageCommand::DockControlIconSpacingFirst &&
+          lume::ui::ParsePageCommand(L"v1|dock|controlIconSpacing|64") == PageCommand::DockControlIconSpacingLast &&
+          lume::ui::ParsePageCommand(L"v1|dock|controlIconSpacing|3") == PageCommand::Invalid,
+          "system button numeric commands enforce independent bounds");
     Check(lume::ui::ParsePageCommand(L"v1|dock|systemTray|true")==PageCommand::DockSystemTrayOn&&
           lume::ui::ParsePageCommand(L"v1|dock|systemTray|false")==PageCommand::DockSystemTrayOff&&
           lume::ui::ParsePageCommand(L"v1|dock|systemTray|True")==PageCommand::Invalid,

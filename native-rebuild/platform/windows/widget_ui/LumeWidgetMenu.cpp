@@ -9,6 +9,7 @@
 
 #include "resource.h"
 
+#include <algorithm>
 #include <vector>
 
 namespace
@@ -1044,7 +1045,7 @@ UINT LumeWidgetMenu::ShowRadial(HWND owner, POINT position, bool frosted, bool n
     };
     return ShowPopup(owner, position, MenuKind::Root, 0, 0, 100, false, &items, MaterialMenu::Widget(frosted,none));
 }
-UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool list,bool frosted,bool locked,bool canDelete,bool canRemove,bool none,const std::vector<Action>& moveTargets,bool canDetach)
+UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool list,bool frosted,bool locked,bool canDelete,bool canRemove,bool none,const std::vector<Action>& moveTargets,bool canDetach,bool canDeleteCollection)
 {
     std::vector<MenuItem> items{
         {L"显示方式",0,MenuKind::OrganizerDisplay,MenuIcon::Size},
@@ -1070,6 +1071,7 @@ UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool
         {L"锁定位置",12,MenuKind::Root,MenuIcon::Lock,false,locked},
         {L"关闭组件",1,MenuKind::Root,MenuIcon::Close}
     });
+    if (canDeleteCollection) items.push_back({L"删除收纳盒",OrganizerDeleteCollection,MenuKind::Root,MenuIcon::Trash});
 	return ShowPopup(owner,position,MenuKind::Root,0,0,100,false,&items,MaterialMenu::Widget(frosted,none,OrganizerMaterialNone),0,0,false,Scope::Desktop,{collapsed,list,canDelete,canRemove});
 }
 
@@ -1097,14 +1099,34 @@ UINT LumeWidgetMenu::ShowNotes(HWND owner, POINT position, bool frosted, bool lo
 }
 
 namespace {
-UINT DockPopup(HWND owner, POINT position, bool frosted, bool none, bool startPinned,
-               bool canPin, bool canRemove, bool canCloseWindow, bool fixed)
+void AddDockItemSections(std::vector<MenuItem>& items, const LumeWidgetMenu::DockItemSection& section)
 {
     using M = LumeWidgetMenu;
-    std::vector<MenuItem> items {
+    const auto append = [&](const std::vector<std::wstring>& labels, UINT first, const wchar_t* fallback,
+                            const wchar_t* heading = nullptr) {
+        const auto count = std::min(labels.size(), static_cast<std::size_t>(M::DockEntryCount));
+        if (!count) return;
+        if (heading) items.push_back({heading, 0, MenuKind::Root, MenuIcon::None, false, false, false});
+        for (std::size_t i = 0; i < count; ++i)
+            items.push_back({labels[i].empty() ? fallback : labels[i], first + static_cast<UINT>(i)});
+        items.push_back({L"", 0, MenuKind::Root, MenuIcon::None, true});
+    };
+    append(section.windows, M::DockWindowFirst, L"未命名窗口");
+    append(section.appTasks, M::DockAppTaskFirst, L"应用任务");
+    append(section.recent, M::DockRecentFirst, L"最近打开的项目", L"最近打开");
+}
+
+UINT DockPopup(HWND owner, POINT position, bool frosted, bool none, bool startPinned,
+               bool canPin, bool canRemove, bool canCloseWindow, bool fixed,
+               const LumeWidgetMenu::DockItemSection* section = nullptr)
+{
+    using M = LumeWidgetMenu;
+    std::vector<MenuItem> items;
+    if (section) AddDockItemSections(items, *section);
+    items.insert(items.end(), {
         { L"新建收纳", 40, MenuKind::Root, MenuIcon::Create },
         { L"材质设置", 0, MenuKind::Material, MenuIcon::Material },
-    };
+    });
     if (canPin) items.push_back({L"固定到 Dock", 20, MenuKind::Root, MenuIcon::Pin});
     items.push_back({L"添加系统图标", 0, MenuKind::DockSystemIcons, MenuIcon::Create, false, false, true, {
         {L"开始菜单", M::AddStartMenu, MenuKind::Root, MenuIcon::None, false, startPinned, !startPinned},
@@ -1112,9 +1134,15 @@ UINT DockPopup(HWND owner, POINT position, bool frosted, bool none, bool startPi
         {L"网络", M::AddNetwork}, {L"用户文件夹", M::AddUserFolder}
     }});
     items.push_back({L"", 0, MenuKind::Root, MenuIcon::None, true});
+    if (fixed && !section) {
+        items.push_back({L"任务管理器", M::DockTaskManager});
+        items.push_back({L"任务栏设置", M::DockTaskbarSettings, MenuKind::Root, MenuIcon::Settings});
+        items.push_back({L"", 0, MenuKind::Root, MenuIcon::None, true});
+    }
     items.push_back({L"固定 Dock 栏", 12, MenuKind::Root, MenuIcon::Pin, false, fixed});
     items.push_back({L"打开设置", 11, MenuKind::Root, MenuIcon::Settings});
-    if (canCloseWindow) items.push_back({L"关闭窗口", 24, MenuKind::Root, MenuIcon::Close});
+    if (canCloseWindow) items.push_back({section && section->closeAll ? L"关闭所有窗口" : L"关闭窗口", 24,
+                                        MenuKind::Root, MenuIcon::Close});
     if (canRemove) items.push_back({L"移除图标", 21, MenuKind::Root, MenuIcon::Close});
     items.push_back({L"关闭 Dock", 1, MenuKind::Root, MenuIcon::Close});
     return ShowPopup(owner, position, MenuKind::Root, 0, 0, 100, false, &items, MaterialMenu::Widget(frosted,none));
@@ -1139,11 +1167,13 @@ UINT LumeWidgetMenu::ShowIsland(HWND owner, POINT position, bool frosted, bool n
 }
 
 UINT LumeWidgetMenu::ShowDockItem(HWND owner, POINT position, bool pinned, bool removable,
-                                  bool inCollection, bool dockActions, bool frosted, bool none, bool runningItem, bool startPinned, bool fixed)
+                                  bool inCollection, bool dockActions, bool frosted, bool none, bool runningItem,
+                                  bool startPinned, bool fixed, const DockItemSection& section)
 {
     if (dockActions)
-        return DockPopup(owner, position, frosted, none, startPinned, !pinned, pinned, runningItem, fixed);
+        return DockPopup(owner, position, frosted, none, startPinned, !pinned, pinned, runningItem, fixed, &section);
     std::vector<MenuItem> items;
+    AddDockItemSections(items, section);
     if (!pinned)
         items.push_back({ L"固定到 Dock", 20, MenuKind::Root, MenuIcon::Pin });
     else

@@ -220,7 +220,7 @@ bool Valid(const State& state,const TextKey& pathKey){
     for(const auto& collection:state.collections){
         if(collection.parent.empty())continue;
         const auto* host=Find(state,collection.parent);
-        if(collection.parent==collection.id||!host||!host->parent.empty()||!collection.active.empty())return false;
+        if(collection.parent==collection.id||!host||!host->parent.empty()||!collection.active.empty()||collection.windowHidden)return false;
     }
     for(const auto& collection:state.collections){
         if(!collection.parent.empty()||collection.active.empty())continue;
@@ -270,7 +270,7 @@ void PromoteFirstChild(State& state,const std::string& hostId){
         [&](const auto& value){return value.parent==hostId;});
     if(heir==state.collections.end())return;
     const auto heirId=heir->id;
-    heir->parent.clear();heir->bounds=host->bounds;
+    heir->parent.clear();heir->bounds=host->bounds;heir->windowHidden=host->windowHidden;
     if(heir->id!=DefaultCollectionId)heir->enabled=host->enabled;
     heir->locked=host->locked;
     heir->frosted=host->frosted;heir->transparent=host->transparent;heir->mode=host->mode;heir->layout=host->layout;
@@ -292,7 +292,7 @@ Change MergeGroup(State& state,std::string_view sourceId,std::string_view target
     }
     // Tabs mirror their host's presentation so layout code can read any tab.
     for(auto& value:moved){
-        value.parent=targetHost;value.active.clear();value.bounds.reset();
+        value.parent=targetHost;value.active.clear();value.bounds.reset();value.windowHidden=false;
         if(value.id!=DefaultCollectionId)value.enabled=true;
         value.mode=mode;value.layout=layout;value.iconScale=iconScale;value.iconSpacing=iconSpacing;value.showNames=showNames;
     }
@@ -313,7 +313,7 @@ Change DetachTab(State& state,std::string_view tabId,Bounds bounds){
         if(std::none_of(state.collections.begin(),state.collections.end(),[&](const auto& v){return v.parent==id;}))
             return Change::Unchanged;
         PromoteFirstChild(state,id);
-        tab=Find(state,id);tab->active.clear();tab->bounds=bounds;tab->mode=Mode::Expanded;
+        tab=Find(state,id);tab->active.clear();tab->bounds=bounds;tab->mode=Mode::Expanded;tab->windowHidden=false;
         return Change::Changed;
     }
     const auto* host=Find(state,tab->parent);if(!host)return Change::Invalid;
@@ -350,13 +350,13 @@ Change MoveTab(State& state,std::string_view tabId,std::size_t to){
         // The new front tab takes over the window; the visible tab is kept.
         auto* previous=Find(state,oldHost);auto* next=Find(state,newHost);
         const auto visible=previous->active.empty()?oldHost:previous->active;
-        next->parent.clear();next->bounds=previous->bounds;
+        next->parent.clear();next->bounds=previous->bounds;next->windowHidden=previous->windowHidden;
         if(next->id!=DefaultCollectionId)next->enabled=previous->enabled;
         next->locked=previous->locked;
         next->frosted=previous->frosted;next->transparent=previous->transparent;next->mode=previous->mode;next->layout=previous->layout;
         next->iconScale=previous->iconScale;next->iconSpacing=previous->iconSpacing;next->showNames=previous->showNames;
         next->active=visible==newHost?std::string{}:visible;
-        previous->parent=newHost;previous->active.clear();previous->bounds.reset();
+        previous->parent=newHost;previous->active.clear();previous->bounds.reset();previous->windowHidden=false;
         if(previous->id!=DefaultCollectionId)previous->enabled=true;
         for(auto& value:state.collections)if(value.parent==oldHost)value.parent=newHost;
     }
@@ -376,7 +376,7 @@ void SyncGroups(State& state){
         tab.mode=host->mode;tab.layout=host->layout;tab.frosted=host->frosted;tab.transparent=host->transparent;tab.locked=host->locked;
         tab.iconScale=host->iconScale;tab.iconSpacing=host->iconSpacing;tab.showNames=host->showNames;
         if(tab.id!=DefaultCollectionId)tab.enabled=true;
-        tab.bounds.reset();tab.active.clear();
+        tab.bounds.reset();tab.active.clear();tab.windowHidden=false;
     }
 }
 bool PruneClosedEmpty(State& state){
@@ -384,8 +384,8 @@ bool PruneClosedEmpty(State& state){
     std::set<std::string> parents;
     for(const auto& value:state.collections)if(!value.parent.empty())parents.insert(value.parent);
     state.collections.erase(std::remove_if(state.collections.begin(),state.collections.end(),[&](const auto& value){
-        return value.id!=DefaultCollectionId&&value.desktopRole==DesktopRole::None&&value.parent.empty()&&!value.enabled&&value.items.empty()&&
-            !parents.count(value.id);
+        return value.id!=DefaultCollectionId&&value.desktopRole==DesktopRole::None&&value.parent.empty()&&
+            !value.enabled&&!value.windowHidden&&value.items.empty()&&!parents.count(value.id);
     }),state.collections.end());
     return state.collections.size()!=before;
 }

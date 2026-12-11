@@ -60,6 +60,8 @@ struct Collection {
     // uses. 0 is the organizer's own set; 1..MaxGlassSlot belong to one more
     // window each, so every window can be tuned on its own.
     int glassSlot=0;
+    // A host can be hidden without disabling the organizer or its other windows.
+    bool windowHidden=false;
 };
 inline constexpr int MaxGlassSlot=15;
 // Desktop entries that appear after the desktop was organized go to a

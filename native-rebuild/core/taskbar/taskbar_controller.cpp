@@ -52,7 +52,9 @@ bool Controller::Save(Record next) {
 bool Controller::Apply(Preferences preferences) {
     if (loaded_ == LoadState::Failed) return Fail(Error::Load);
     const auto previous = record_.preferences;
-    if (preferences.enabled != previous.enabled || preferences.autoHideTaskbar != previous.autoHideTaskbar ||
+    // A background-only edit must not overrule a Windows visibility change
+    // even when an independent Dock demand keeps the worker active.
+    if ((preferences.enabled && preferences.autoHideTaskbar) != (previous.enabled && previous.autoHideTaskbar) ||
         preferences.hideBehavior != previous.hideBehavior) observingAutoHide_ = yieldedAutoHide_ = false;
     if (preferences.enabled && preferences.transparentTaskbar &&
         (!previous.enabled || !previous.transparentTaskbar || preferences == previous))
@@ -290,7 +292,7 @@ bool Controller::Tick() {
             if (!SameTarget(next.appearances[i], record_.appearances[i])) { changed = true; break; }
         if (changed && !Save(std::move(next))) return false;
         for (const auto& window : record_.appearances)
-            if ((error = port_.MakeTransparent(window)) != Error::None) return Fail(error);
+            if ((error = port_.ApplyBackground(window, preferences.backgroundStyle)) != Error::None) return Fail(error);
     } else {
         if (startedCore_ && !port_.CoreAlive()) {
             startedCore_ = false;
@@ -306,6 +308,7 @@ bool Controller::Tick() {
             if (error != Error::None) return Fail(error);
             startedCore_ = true;
         }
+        if ((error = port_.RefreshBackground(preferences.backgroundStyle)) != Error::None) return Fail(error);
     }
     error_ = Error::None; running_ = true; return true;
 }

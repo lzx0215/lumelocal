@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createBridge, validWallpaperMediaUrl} from "../bridge.js";
+import {createBridge, validHostMessage, validWallpaperMediaUrl} from "../bridge.js";
 import {initialState, reduce} from "../state.js";
 import {library} from "../pages.js";
 
@@ -23,6 +23,30 @@ test("local wallpaper bridge permits import and apply while rejecting remote req
   for (const action of ["refresh","refreshVideos","download","like","stats","endStats"])
     assert.equal(bridge.wallpaper(action),false);
   assert.deepEqual(messages.map(message=>message.action),["import","apply"]);
+});
+
+test("the Add card becomes available on the first local snapshot and after dismissal", () => {
+  const snapshot={version:1,type:"wallpaper-state",revision:1,status:"idle",error:"",loadStatus:"loaded",
+    playerAvailable:true,displays:[],library:[],pauseFullscreen:false};
+  const importCard=state=>library(state).match(/<button[^>]+data-wallpaper-action="import"[^>]*>/)[0];
+  const request=state=>reduce(state,{type:"request",scope:"wallpaper",key:"import"});
+  let state=initialState();
+  const host=message=>{
+    assert.equal(validHostMessage(message),true);
+    state=reduce(state,{type:"host",message});
+  };
+  assert.match(importCard(state),/ disabled>/);
+  host(snapshot);
+  assert.doesNotMatch(importCard(state),/ disabled>/);
+  state=request(state);
+  assert.match(importCard(state),/ disabled>/);
+  const {library:_,...partial}=snapshot;
+  host({...partial,revision:2});
+  assert.doesNotMatch(importCard(state),/ disabled>/);
+  state=request(state);
+  host({...partial,revision:3,error:"WALLPAPER_IMPORT_PICKER"});
+  assert.doesNotMatch(importCard(state),/ disabled>/);
+  assert.match(library(state),/无法打开文件选择窗口，请重试/);
 });
 
 test("preview media is restricted to the native virtual folder", () => {
