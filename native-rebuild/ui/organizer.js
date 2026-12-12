@@ -17,6 +17,9 @@ const presetLabels=()=>({
   archives:t('压缩包','Archives'),
   code:t('代码','Code'),
 });
+const storedHere=(item,id)=>item?.collectionId===id && item?.managed!==false;
+const legacyCount=p=>(p.collections??[]).find(c=>c.id===(p.selectedCollectionId||'default'))?.legacyCount??0;
+const migrationLabel=n=>t(`移入本框旧项目（${n}）…`,`Move legacy items here (${n})…`);
 const kindLabel=kind=>({
   folder:t('文件夹','Folder'),
   shortcut:t('快捷方式','Shortcut'),
@@ -87,6 +90,11 @@ export function organizerStatus(state){
     runtime:t('图标收纳启动失败，请检查安装文件','Could not start the icon organizer. Check the installation files.'),save:t('图标收纳设置保存失败，已恢复此前设置，请重试','Could not save icon organizer settings. Previous settings restored. Please try again.'),
     rollback:t('图标收纳恢复失败，请重新启用组件','Could not restore the icon organizer. Enable the widget again.'),editor:t('收纳标题编辑器启动失败，请重试','Could not open the organizer title editor. Please try again.'),
     open:t('无法打开收纳项目，请检查默认应用和访问权限','Could not open the item. Check the default app and access permissions.'),invalid:t('收纳项目无效，请选择有效的本地文件或文件夹','Invalid item. Select a valid local file or folder.'),
+    storage:t('无法读取或写入收纳文件夹，请检查目录权限。','Cannot access the organizer folder. Check its permissions.'),
+    move:t('有项目未能移动。请检查源文件和收纳文件夹。','Some items could not be moved. Check the source and organizer folders.'),
+    access:t('没有移动权限，或文件正在使用。请检查文件后重试。','Access was denied or the item is in use. Check the file and try again.'),
+    conflict:t('目标已有同名项目，未覆盖。请改名后重试。','A name is already in use. Nothing was overwritten. Rename the item and try again.'),
+    'cross-volume':t('源文件与收纳文件夹位于不同磁盘，未移动。','The source and organizer folder are on different volumes. The item was not moved.'),
     recycle:t('部分图标未移入回收站，已保留在收纳中','Some icons could not be recycled and remain in the collection.'),
     target:t('收纳项目不存在或无法访问，请检查原文件','The item is missing or inaccessible. Check the original file.'),limit:t('收纳框数量已达上限，请合并收纳框或删除空收纳框后重试','The collection limit has been reached. Merge collections or delete empty collections and try again.'),
   }[state.organizerError]||t('图标收纳配置读取失败，当前使用默认设置；尚未保存','Could not load icon organizer settings. Using defaults; not yet saved.');
@@ -103,7 +111,7 @@ export function organizerNotice(state,{previousStatus,hasInlineStatus=false}={})
   return null;
 }
 export function organizerPage(state,tab='settings'){
-  const description=t('在桌面集中收纳快捷方式、文件与文件夹。','Organize shortcuts, files and folders on your desktop.');
+  const description=t('每个收纳框都有自己的文件夹。拖入时移动原件，拖回桌面时取出。','Each box has its own folder. Drag items in to move them there, or drag them back to the desktop.');
   const disabled=state.organizerStatus==='saving',p=state.organizer;
   const hiddenWindows=tab==='settings'?renderHiddenWindows(state):'';
   const body=tab==='settings'?
@@ -120,10 +128,12 @@ export function organizerPage(state,tab='settings'){
       <div class="organizer-manual-actions">
         <button type="button" class="organizer-btn organizer-btn--primary" data-organizer-open-picker="create" ${disabled||['loading','unavailable'].includes(state.organizerStatus)?'disabled':''}>${escapeHTML(t('新建独立收纳并选入图标','Create standalone & pick icons'))}</button>
         <button type="button" class="organizer-btn" data-organizer-open-picker="move" ${disabled||['loading','unavailable'].includes(state.organizerStatus)?'disabled':''}>${escapeHTML(t(`选择图标加入「${p.title}」`,`Pick icons for "${p.title}"`))}</button>
+        <button type="button" class="organizer-btn" data-organizer-storage="open-folder" ${disabled||['loading','unavailable'].includes(state.organizerStatus)?'disabled':''}>${escapeHTML(t('打开收纳文件夹','Open organizer folder'))}</button>
+        <button type="button" class="organizer-btn" data-organizer-storage="collect-references" ${legacyCount(p)?'':'hidden'} ${disabled||['loading','unavailable'].includes(state.organizerStatus)?'disabled':''}>${escapeHTML(migrationLabel(legacyCount(p)))}</button>
         <button type="button" class="organizer-btn" data-organizer-detach-tab ${p.canDetach?'':'hidden'} ${disabled||['loading','unavailable'].includes(state.organizerStatus)?'disabled':''}>${escapeHTML(t('拆分为独立窗口','Detach to standalone window'))}</button>
       </div>
       <div class="organizer-picker-panel" data-organizer-picker-panel hidden></div>
-      <p class="organizer-section-note">${escapeHTML(t('无需配置规则，可直接新建独立桌面收纳窗口并勾选常用图标；移入后归属将保持固定。','Create a standalone organizer window and pick icons directly without setting rules; moved icons stay pinned.'))}</p>
+      <p class="organizer-section-note">${escapeHTML(t('勾选后会移动原文件。旧版项目仍留在原处，可逐项勾选，或确认后整框移入。','Selected files will move. Legacy items stay at their original paths until you select them or confirm moving the whole box.'))}</p>
     </div>`,t('独立收纳与图标','Standalone boxes & icons'))+
     settingsGroup(`<div class="setting-row"><label for="organizer-material">${t('材质设置','Material')}</label>${settingsSelect('organizer-material',t('材质设置','Material'),p.material,materials(),disabled)}</div>`,t('材质','Material'))+
     glassSettingsSection('organizer')+
@@ -132,22 +142,21 @@ export function organizerPage(state,tab='settings'){
     `<div class="setting-row">${settingsRange('organizer-icon-spacing',t('图标间距','Icon spacing'),p.iconSpacing??8,0,24,' px',disabled,'organizer','iconSpacing')}</div>`+
     `<div class="setting-row"><label>${t('图标名称','Icon names')}</label>${toggle(p.showNames??true,t('图标名称','Icon names'),'organizer-show-names',disabled)}</div>`,t('图标','Icons'))+
     settingsGroup(
-    `<div class="setting-row"><label>${t('自动收纳新图标','Collect new icons')}</label>${toggle(p.collectNew??true,t('自动收纳新图标','Collect new icons'),'organizer-collect-new',disabled)}</div>`,t('自动收纳','Automatic collection'))+
+    `<div class="setting-row"><label>${t('自动移入个人桌面的新项目','Move new personal desktop items')}</label>${toggle(p.collectNew??false,t('自动移入个人桌面的新项目','Move new personal desktop items'),'organizer-collect-new',disabled)}</div>`,t('自动收纳','Automatic collection'))+
     settingsGroup(
     `<div class="organizer-rules-section" data-organizer-rules-root>
       <div class="organizer-preset-bar" data-organizer-preset-bar>${renderPresetBar(disabled||['loading','unavailable'].includes(state.organizerStatus))}</div>
       <div class="organizer-rules-list" data-organizer-rules-list>${renderRulesList(state)}</div>
       <div class="organizer-rule-editor" data-organizer-rule-editor hidden></div>
-      <p class="organizer-section-note">${escapeHTML(t('按列表从上到下优先匹配；未命中任何规则的桌面图标将默认归入「桌面」和「文件」。','Rules are matched top-to-bottom. Unmatched desktop entries fall back to Desktop and Files.'))}</p>
+      <p class="organizer-section-note">${escapeHTML(t('启用自动移入后，按规则顺序匹配新项目。已有项目和公共桌面项目不会因此被移动。','Automatic moves match new items against these rules in order. Existing items and public desktop files stay where they are.'))}</p>
     </div>`,t('自动分类规则','Automatic classification'))+
     settingsReset('organizer-reset',disabled,{currentStyle:true}):
     `<div class="settings-details"><h3>${t('功能说明','About this widget')}</h3>
-      <p>${t('默认有「桌面」和「文件」两个标签，图标大小为 70%。个人桌面和公共桌面上的应用及其快捷方式会自动同步到「桌面」，其他项目会同步到「文件」。','The organizer starts with Desktop and Files tabs and 70% icon size. Apps and app shortcuts from your personal and public desktops sync to Desktop. Other items sync to Files.')}</p>
-      <p>${t('可将文件或文件夹拖入收纳，拖动图标排序，双击打开。右键选择「显示方式」，可切换折叠或展开，也可选择列表或图标布局。两项选择分别保存。','Drag files or folders into the organizer, drag icons to reorder them, and double-click to open. In the right-click menu, Display lets you collapse or expand the organizer and choose a list or icon layout. Each choice is saved separately.')}</p>
-      <p>${t('右键选择「关闭组件」会隐藏当前收纳窗口。可在设置的「已关闭的收纳窗口」中重新显示。','Choose Close widget from the right-click menu to hide the current organizer window. Show it again under Closed organizer windows in Settings.')}</p>
-      <p>${t('右键图标打开「删除设置」。「移出收纳」只移除收纳条目，保留原文件。「删除图标」会在确认后将所选桌面项目移入回收站。','Right-click an icon and open Deletion settings. Remove from organizer keeps the original files. Delete icon asks for confirmation before moving the selected desktop items to the Recycle Bin.')}</p>
-      <p>${t('整理好之后桌面上新出现的文件、文件夹和快捷方式，会放进一个名为「新增」的收纳。把图标移到别的收纳或移除后，不会再次出现。','Files, folders and shortcuts that appear on the desktop after it was organized go into a collection named 新增. An icon you move to another collection or remove does not come back.')}</p>
-      <p>${t('可在设置页添加「自动分类规则」（按应用程序、文件夹、图片、文档、音视频、压缩包、代码或自定义后缀自动归类），规则变更会即时整理默认标签中的图标；快捷方式会按指向目标判定分类。','Add automatic classification rules in Settings (by application, folder, image, document, media, archive, code, or custom extensions). Shortcuts are classified by their target without probing offline paths.')}</p>
+      <p>${t('默认有「桌面」和「文件」两个标签，图标大小为 70%。右键打开「显示方式」，可以折叠或展开收纳框，选择列表或图标布局。','The Desktop and Files tabs start at 70% icon size. Use Display in the context menu to expand or collapse a box, or switch between list and icon layouts.')}</p>
+      <p>${t('拖入文件、文件夹或快捷方式会移动原件。移动快捷方式只移动 .lnk 文件，指向的程序保持原位。双击可打开项目，右键「打开收纳文件夹」可查看实际位置。','Dropping files, folders or shortcuts moves the originals. Moving a .lnk leaves the program it points to in place. Double-click an item to open it, or choose Open organizer folder to see its location.')}</p>
+      <p>${t('将项目拖到桌面空白处，或右键图标，在「删除设置」中选「移出收纳」，可将原件送回桌面。对旧版引用，「移出收纳」仅移除条目，保留原文件。「删除图标」在确认后会将可删除的原件送入回收站。移入公共桌面项目会影响这台电脑的其他用户，移出时会送回公共桌面。','Drag an item onto a blank desktop area or choose Remove from organizer to return it. For a legacy reference, Remove from organizer leaves the original in place. Delete icon asks for confirmation and sends eligible originals to the Recycle Bin. Moving a public desktop item affects other users. Returning it restores it to the public desktop.')}</p>
+      <p>${t('关闭收纳窗口不会移走其中的文件。旧版收纳升级后仍保留原路径，只有明确选择移入时才会移动。若桌面图标已整体隐藏，送回的项目可在文件资源管理器的桌面目录中找到。','Closing a box keeps its files in place. Legacy entries keep their paths until you choose to move them. If desktop icons are hidden, returned items are still in the desktop folder in File Explorer.')}</p>
+      <p>${t('「自动移入个人桌面的新项目」默认关闭。开启后，新的个人桌面项目才会按自动分类规则移入，已有文件保持原位。','Automatic moves are off by default. When enabled, newly arriving personal desktop items follow the classification rules. Existing files stay where they are.')}</p>
       <p>${t('可通过设置页顶部的「独立收纳与图标」或右键菜单「新建收纳 / 拆分为独立窗口 / 移动到收纳盒」直接创建独立桌面窗口并挑选图标，移入后归属将保持固定。','Use Standalone boxes & icons at the top of Settings or right-click to create standalone windows, detach tabs, or move selected items with pinned placement.')}</p>
     </div>`;
   return settingsFrame({title:t('图标收纳','Icon organizer'),description,tab,body,status:organizerStatus(state),error:state.organizerStatus==='error',scope:'organizer'});
@@ -248,7 +257,7 @@ export function syncOrganizerControls(root,state){
     button.classList.toggle('checked',enabled);button.setAttribute('aria-checked',String(enabled));button.disabled=disabled;
   });
   root.querySelectorAll('[data-action="organizer-collect-new"]').forEach(button=>{
-    const enabled=state.organizer.collectNew??true;
+    const enabled=state.organizer.collectNew??false;
     button.classList.toggle('checked',enabled);button.setAttribute('aria-checked',String(enabled));button.disabled=disabled;
   });
   const reset=root.querySelector('[data-action="organizer-reset"]');if(reset)reset.disabled=disabled;
@@ -256,6 +265,13 @@ export function syncOrganizerControls(root,state){
   if(status){status.textContent=organizerStatus(state);status.hidden=!status.textContent;status.setAttribute('role',state.organizerStatus==='error'?'alert':'status');status.classList.toggle('error',state.organizerStatus==='error');}
   const unavailable=['loading','saving','unavailable'].includes(state.organizerStatus);
   root.querySelectorAll('[data-organizer-preset-add],[data-organizer-open-picker],[data-organizer-detach-tab]').forEach(button=>{button.disabled=unavailable;});
+  root.querySelectorAll('[data-organizer-storage]').forEach(button=>{
+    button.disabled=unavailable;
+    if(button.dataset.organizerStorage==='collect-references'){
+      const count=legacyCount(state.organizer);
+      button.hidden=count===0;button.textContent=migrationLabel(count);
+    }
+  });
   const detachBtn=root.querySelector('[data-organizer-detach-tab]');
   if(detachBtn)detachBtn.hidden=!state.organizer.canDetach;
   const moveBtn=root.querySelector('[data-organizer-open-picker="move"]');
@@ -344,7 +360,7 @@ export function mountOrganizerManager(root,{getState,send}) {
     const byId=new Map(collections.map(c=>[c.id,c.title]));
     const targetId=pickerDraft.mode==='move'?(state.organizer.selectedCollectionId||'default'):'';
     const visible=filteredPickerItems(state);
-    const selectable=visible.filter(item=>pickerDraft.mode==='create'||item.collectionId!==targetId);
+    const selectable=visible.filter(item=>pickerDraft.mode==='create'||!storedHere(item,targetId));
     const count=pickerDraft.selected.size;
     host.hidden=false;
     host.innerHTML=`
@@ -368,9 +384,12 @@ export function mountOrganizerManager(root,{getState,send}) {
       </div>
       <div class="organizer-picker-list" data-organizer-picker-list>
         ${visible.length?visible.map(item=>{
-          const inTarget=pickerDraft.mode==='move'&&item.collectionId===targetId;
+          const inTarget=pickerDraft.mode==='move'&&storedHere(item,targetId);
           const checked=pickerDraft.selected.has(item.id);
-          const sourceTitle=byId.get(item.collectionId)||'';
+          const collectionTitle=byId.get(item.collectionId);
+          const sourceTitle=item.managed===false
+            ?collectionTitle?t(`待收纳 · ${collectionTitle}`,`Legacy · ${collectionTitle}`):t('桌面 · 未收纳','Desktop · uncollected')
+            :collectionTitle||'';
           return `<label class="organizer-picker-item${inTarget?' is-disabled':''}">
             <span class="organizer-picker-item__left">
               <input type="checkbox" data-organizer-picker-item="${escapeHTML(item.id)}" ${checked?'checked':''} ${busy||inTarget?'disabled':''}>
@@ -409,7 +428,7 @@ export function mountOrganizerManager(root,{getState,send}) {
       const targetId=pickerDraft.mode==='move'?(state.organizer.selectedCollectionId||'default'):'';
       for(const id of [...pickerDraft.selected]){
         const item=(state.organizer.items??[]).find(i=>i.id===id);
-        if(!existingIds.has(id)||(targetId&&item?.collectionId===targetId))pickerDraft.selected.delete(id);
+        if(!existingIds.has(id)||(targetId&&storedHere(item,targetId)))pickerDraft.selected.delete(id);
       }
     }
     renderRuleEditor();
@@ -422,6 +441,10 @@ export function mountOrganizerManager(root,{getState,send}) {
     const state=getState();
     if(isBusy(state))return;
 
+    const storageAction=button.dataset.organizerStorage;
+    if(storageAction==='open-folder'||storageAction==='collect-references'){
+      send(storageAction,{collectionId:state.organizer.selectedCollectionId||'default'});return;
+    }
     const hiddenId=button.dataset.organizerShowCollection;
     if(hiddenId){
       if(canShowWindow(state)&&state.organizer.collections?.some(collection=>collection.id===hiddenId&&collection.windowHidden))
@@ -547,7 +570,7 @@ export function mountOrganizerManager(root,{getState,send}) {
       if(!pickerDraft)return;
       const targetId=pickerDraft.mode==='move'?(state.organizer.selectedCollectionId||'default'):'';
       for(const item of filteredPickerItems(state)){
-        if(pickerDraft.mode==='create'||item.collectionId!==targetId)pickerDraft.selected.add(item.id);
+        if(pickerDraft.mode==='create'||!storedHere(item,targetId))pickerDraft.selected.add(item.id);
       }
       renderPicker();return;
     }

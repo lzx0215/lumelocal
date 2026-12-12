@@ -5,7 +5,7 @@
 #include "core/ui/page_bridge.h"
 #include <windows.h>
 #include <memory>
-namespace lume::platform::windows { struct OrganizerLayout; }
+namespace lume::platform::windows { struct OrganizerLayout; class OrganizerStorage; }
 namespace lume::shell {
 namespace detail {
 // Internal resource planning: visible icons first, nearby prefetch within the
@@ -22,7 +22,7 @@ public:
     using DragTargets=std::function<bool(HWND,const std::vector<std::wstring>&)>;
     OrganizerSession(HINSTANCE,std::string,Notify,std::function<void()> settings,
         settings::IFileStore* files=nullptr,OpenTarget open={},DragTargets drag={},bool automaticDesktop=false,
-        std::vector<std::wstring> desktopRoots={});
+        std::vector<std::wstring> desktopRoots={},std::shared_ptr<platform::windows::OrganizerStorage> storage={});
     ~OrganizerSession();
     bool Restore();
     void SetMaterialSelectionHandler(MaterialSelectionHandler);
@@ -43,6 +43,7 @@ public:
     HWND Handle(std::string_view collectionId)const;
     bool AddPaths(const std::vector<std::string>&);
     bool AddPaths(std::string_view collectionId,const std::vector<std::string>&);
+    bool ReturnItemsToDesktop(std::string_view collectionId,const std::vector<std::string>& itemIds);
     const organizer::State& Snapshot()const;
     // UI-thread snapshot port, also used by deterministic desktop fixtures.
     void SynchronizeDesktop(organizer::DesktopSnapshot);

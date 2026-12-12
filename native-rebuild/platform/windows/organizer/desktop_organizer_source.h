@@ -5,11 +5,11 @@
 #include <memory>
 namespace lume::platform::windows {
 // UI-thread owner, background filesystem/shortcut reads, message-only receiver.
-// Watches user/public desktop roots only; never recursively scans or moves files.
+// Reads only the user/public desktop. Changes inside the organizer root can also request a refresh.
 class DesktopOrganizerSource final {
 public:
     using Receive=std::function<void(organizer::DesktopSnapshot)>;
-    DesktopOrganizerSource(HINSTANCE,Receive,std::vector<std::wstring> roots={});
+    DesktopOrganizerSource(HINSTANCE,Receive,std::vector<std::wstring> roots={},std::wstring collectionRoot={});
     ~DesktopOrganizerSource();
     bool Start();
     void Refresh();

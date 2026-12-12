@@ -78,6 +78,11 @@ inline void ApplyForegroundProtection(Context& result, bool shellForeground, QUE
 inline Context Capture() {
     Context result; result.foreground = GetForegroundWindow();
     const HWND foreground = result.foreground;
+    // Explorer's desktop cannot cover desktop content or be an exclusive app.
+    // Its final result is empty even when the shell still reports the previous
+    // fullscreen application's notification state. Do not wait on that query
+    // while waking the first desktop frame.
+    if (ShellDesktop(foreground)) return result;
     QUERY_USER_NOTIFICATION_STATE state = QUNS_ACCEPTS_NOTIFICATIONS;
     if (FAILED(SHQueryUserNotificationState(&state))) state = QUNS_ACCEPTS_NOTIFICATIONS;
     DWORD pid = 0; GetWindowThreadProcessId(foreground, &pid);

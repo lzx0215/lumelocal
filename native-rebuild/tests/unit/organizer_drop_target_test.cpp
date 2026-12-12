@@ -181,6 +181,7 @@ public:
     HRESULT queryResult = S_OK, getResult = S_OK;
     bool wrongMedium = false;
     bool throwGet = false;
+    std::map<CLIPFORMAT,DWORD> reportedEffects;
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
         *out = nullptr;
@@ -211,7 +212,12 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetDataHere(FORMATETC*, STGMEDIUM*) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE GetCanonicalFormatEtc(FORMATETC*, FORMATETC*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE SetData(FORMATETC*, STGMEDIUM*, BOOL) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE SetData(FORMATETC* format, STGMEDIUM* value, BOOL release) override {
+        if (!format || !value || value->tymed != TYMED_HGLOBAL || release || GlobalSize(value->hGlobal) < sizeof(DWORD)) return E_INVALIDARG;
+        auto* data = static_cast<const DWORD*>(GlobalLock(value->hGlobal));
+        if (!data) return E_FAIL;
+        reportedEffects[format->cfFormat] = *data; GlobalUnlock(value->hGlobal); return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE EnumFormatEtc(DWORD, IEnumFORMATETC**) override { return E_NOTIMPL; }
     HRESULT STDMETHODCALLTYPE DAdvise(FORMATETC*, DWORD, IAdviseSink*, DWORD*) override { return OLE_E_ADVISENOTSUPPORTED; }
     HRESULT STDMETHODCALLTYPE DUnadvise(DWORD) override { return OLE_E_ADVISENOTSUPPORTED; }
@@ -232,11 +238,11 @@ struct Fixture {
     bool accept = true;
     OrganizerDropTarget adapter;
     ComPtr<IDropTarget> target;
-    Fixture() {
+    explicit Fixture(bool moveFiles = false) {
         Check(adapter.Attach(window.handle, [this](const auto& event) { feedback.push_back(event); },
             [this](const auto& paths, POINT point) {
                 ++drops; dropped = paths; dropPoint = point; return accept;
-            }), "Attach hidden window");
+            }, false, moveFiles), "Attach hidden window");
         target = Target(window.handle);
     }
     ~Fixture() { adapter.Detach(); }
@@ -400,6 +406,22 @@ void RevalidatePayload() {
     Check(f.DropData(data) == DROPEFFECT_NONE && f.drops == 1, "failed Drop read rejects cached payload");
     data.getResult = S_OK; f.Enter(data); data.queryResult = DV_E_FORMATETC;
     Check(f.DropData(data) == DROPEFFECT_NONE && f.drops == 1, "Drop rechecks advertised format");
+}
+
+void FolderMoves() {
+    Fixture f(true); Data data({L"Q:\\folder-drop-fixture.txt"});
+    Check(f.Enter(data, DROPEFFECT_COPY | DROPEFFECT_LINK) == DROPEFFECT_NONE &&
+          f.DropData(data, DROPEFFECT_COPY) == DROPEFFECT_NONE && f.drops == 0, "a copy-only source never moves");
+    Check(f.Enter(data) == DROPEFFECT_MOVE, "file-backed box advertises a move");
+    DWORD effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+    f.target->Drop(&data, MK_CONTROL, f.window.Screen({31,47}), &effect);
+    Check(effect == DROPEFFECT_NONE && f.drops == 0, "explicit copy is not turned into a move");
+    f.Enter(data);
+    Check(f.DropData(data,DROPEFFECT_COPY|DROPEFFECT_MOVE) == DROPEFFECT_COPY && f.drops == 1, "target completes optimized move");
+    const auto performed=static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_PERFORMEDDROPEFFECT));
+    const auto logical=static_cast<CLIPFORMAT>(RegisterClipboardFormatW(CFSTR_LOGICALPERFORMEDDROPEFFECT));
+    Check(data.reportedEffects.at(performed)==DROPEFFECT_NONE && data.reportedEffects.at(logical)==DROPEFFECT_MOVE,
+          "Explorer is notified of the move without asking it to delete the old path");
 }
 
 void Limits() {
@@ -628,6 +650,7 @@ int main() {
         {"detach during helper activation", DetachDuringHelperActivation},
         {"multi-path/cache/helper", MultiPathAndCache}, {"effects/rejected import", EffectsAndFailure},
         {"Drop revalidation", RevalidatePayload}, {"count/path limits", Limits},
+        {"file-backed box move negotiation", FolderMoves},
         {"decoded path memory budget", DecodedPathBudget},
         {"malformed/unsupported payload", MalformedPayloads}, {"ANSI payload", AnsiPayload},
         {"Leave/Detach/retained interface", LeaveAndDetach}, {"registration/IUnknown", RegistrationAndIdentity},

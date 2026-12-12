@@ -25,10 +25,12 @@ void BalancedGames(){
     Context simulated;
     simulated.foreground=widget;simulated.foreignForeground=true;
     ULONGLONG now=100;
+    bool confirmedDesktop=false;
     lume::shell::BalancedGamePolicy policy;
     contextReader=[&]{return simulated;};
-    balancedPolicy=[&](const Context& s){return policy.Observe(s,now);};
+    balancedPolicy=[&](const Context& s){return policy.Observe(s,now,confirmedDesktop);};
     Start();Register(widget,Kind::Desktop);
+    Check(!policy.ExplorerDesktop(widget)&&!policy.ExplorerDesktop(nullptr),"an application or a missing foreground is not Show Desktop");
     // The fullscreen bounds deliberately do not cover this other screen.
     const RECT secondDisplay{1000,0,2000,1000};
     simulated.fullscreen.push_back(secondDisplay);Refresh();
@@ -37,6 +39,20 @@ void BalancedGames(){
     Check(balancedIdle && !IsWindowVisible(widget),"short task switch keeps surfaces parked");
     now+=600;Refresh();
     Check(!balancedIdle && IsWindowVisible(widget),"return restores the desktop");
+    // An unlisted fullscreen application follows the same balanced-mode rules
+    // as a selected game. Test the first refresh, before the cooldown elapses.
+    simulated.fullscreen.push_back(secondDisplay);Refresh();
+    ++now;simulated.fullscreen.clear();simulated.foreignForeground=false;Refresh();
+    Check(balancedIdle&&!IsWindowVisible(widget),"taskbar or lost focus alone does not release the game cooldown");
+    confirmedDesktop=true;simulated.exclusive=true;Refresh();
+    Check(balancedIdle,"an unresolved exclusive foreground stays protected");
+    ApplyForegroundProtection(simulated,true,QUNS_RUNNING_D3D_FULL_SCREEN);
+    Refresh();
+    Check(!balancedIdle&&IsWindowVisible(widget)&&policy.BackgroundIdle(),"confirmed Explorer desktop releases widgets immediately while wallpaper keeps its cooldown");
+    confirmedDesktop=false;simulated.foreignForeground=true;++now;Refresh();
+    Check(!balancedIdle&&IsWindowVisible(widget)&&policy.BackgroundIdle(),"switching to an ordinary application does not re-park revealed widgets");
+    now+=2000;Refresh();
+    Check(!policy.BackgroundIdle(),"wallpaper finishes its original cooldown");
     simulated.foregroundBounds=secondDisplay;
     simulated.fullscreen.push_back(secondDisplay);
     ApplyForegroundProtection(simulated,ShellSurfaceImage(L"C:/Windows/System32/ScreenClippingHost.exe"),
@@ -48,6 +64,10 @@ void BalancedGames(){
     wchar_t image[MAX_PATH]{};GetModuleFileNameW(nullptr,image,MAX_PATH);
     policy.Configure(true,{std::filesystem::path(image).u8string()});Refresh();
     Check(balancedIdle,"explicit windowed game matches its foreground executable");
+    simulated.foreignForeground=false;confirmedDesktop=true;++now;Refresh();
+    Check(!balancedIdle&&IsWindowVisible(widget)&&policy.BackgroundIdle(),"desktop also resumes immediately from a selected windowed game");
+    simulated.foreignForeground=true;confirmedDesktop=false;Refresh();
+    Check(balancedIdle&&!IsWindowVisible(widget),"returning to the selected game parks widgets again");
     policy.Configure(false,{std::filesystem::path(image).u8string()});Refresh();
     Check(!balancedIdle && IsWindowVisible(widget),"turning off balanced mode restores immediately");
     Stop();contextReader={};DestroyWindow(widget);
@@ -606,7 +626,40 @@ void ImmediateRestackScenario(){
     fixture.messages=0;fixture.nested=true;
     desktop_level::detail::RequestAllImpl(true,ImmediateForeground);
     Check(fixture.messages==1,"nested desktop restacks are queued instead of recursively sent");
-    Pump();immediateForeground=nullptr;
+    Pump();
+    window_layer::Context desktop; desktop.foreground=host;
+    window_layer::contextReader=[&]{return desktop;};window_layer::Start();
+    // A queued foreground notification can describe the preceding app.
+    // Conversely, a late notification naming the desktop cannot raise it
+    // again once the user has already switched back to an application.
+    HWND liveApp=Make(L"LumePolicyRevealApp",{240,220,540,400});
+    immediateForeground=host;desktop_level::Watcher::ForegroundChanged(liveApp,ImmediateForeground);
+    Check(desktop_level::foregroundDesktop==host,"stale application notification keeps actual desktop recovery active");
+    immediateForeground=liveApp;desktop_level::Watcher::ForegroundChanged(host,ImmediateForeground);
+    Check(!desktop_level::foregroundDesktop,"late desktop notification respects the actual foreground application");
+    DestroyWindow(liveApp);Pump();
+    // Explorer raises the host again after the initial foreground callback.
+    // An unrelated foreground cannot authorize the timer to raise this widget.
+    SetWindowPos(widget,host,0,0,0,0,flags);fixture.messages=0;
+    immediateForeground=widget;
+    Check(!desktop_level::detail::RepairCoveredResidents(host,host,ImmediateForeground)&&fixture.messages==0,
+          "a stale foreground event cannot grant placement above an application");
+    immediateForeground=host;
+    Check(desktop_level::detail::RepairCoveredResidents(host,host,ImmediateForeground)&&
+          fixture.messages==1&&desktop_level::Above(widget,host),
+          "a late desktop host raise is repaired without a second foreground event");
+    Check(!desktop_level::detail::RepairCoveredResidents(host,host,ImmediateForeground)&&fixture.messages==1,
+          "a settled widget requires no idle restack");
+    window_layer::Context obsolete=desktop;obsolete.foreignForeground=true;obsolete.foregroundBounds={0,0,800,600};
+    window_layer::Update(obsolete);
+    Check(GetPropW(widget,lume::window_ids::ContentOccludedProp)!=nullptr,"covered widget suspends drawing");
+    Check(desktop_level::detail::RepairCoveredResidents(host,host,ImmediateForeground)&&
+          !GetPropW(widget,lume::window_ids::ContentOccludedProp)&&fixture.messages==1,
+          "first desktop pass wakes content even if the foreground cache and z-order are already correct");
+    window_layer::WantHidden(widget);ShowWindow(widget,SW_HIDE);fixture.messages=0;
+    Check(!desktop_level::detail::RepairCoveredResidents(host,host,ImmediateForeground)&&!IsWindowVisible(widget),
+          "a deliberately closed widget is never woken by desktop recovery");
+    window_layer::Stop();window_layer::contextReader={};immediateForeground=nullptr;
     desktop_level::foregroundDesktop=nullptr;desktop_level::desktopPlacementAnchor.Reset();
     DestroyWindow(widget);DestroyWindow(view);DestroyWindow(host);
 }
@@ -615,7 +668,19 @@ int main(){
     wchar_t name[80]{};swprintf_s(name,L"LumeLayerPolicy-%lu",GetCurrentProcessId());
     HDESK desktop=CreateDesktopW(name,nullptr,nullptr,0,GENERIC_ALL,nullptr);
     if(!desktop)return 2;
-    std::thread test([&]{if(!SetThreadDesktop(desktop)){++failures;return;}BalancedGames();FullscreenProtectionDisabled();PopupContentOcclusion();DesktopPeekScenario();BlockedMaterialRestackScenario();ShellTransitionScenario();MaximizedWorkAreaTransitionScenario();FullscreenInputReleaseScenario();Scenario();DesktopRestoreScenario();DesktopMenuScenario();ImmediateRestackScenario();});test.join();CloseDesktop(desktop);
+    std::thread test([&]{
+        if(!SetThreadDesktop(desktop)){++failures;return;}
+        // Keep this isolated desktop populated between fixtures. When the last
+        // top-level window is destroyed, the first one created for each new
+        // scenario can spend two seconds in CreateWindowEx on Windows 11.
+        // An empty rectangle leaves hit testing and application ceilings intact.
+        HWND resident=Make(L"LumePolicyTestResident",{0,0,0,0});
+        Check(resident!=nullptr,"create a persistent zero-size window on the isolated test desktop");
+        if(!resident)return;
+        SetWindowPos(resident,HWND_BOTTOM,0,0,0,0,SWP_NOACTIVATE);
+        BalancedGames();FullscreenProtectionDisabled();PopupContentOcclusion();DesktopPeekScenario();BlockedMaterialRestackScenario();ShellTransitionScenario();MaximizedWorkAreaTransitionScenario();FullscreenInputReleaseScenario();Scenario();DesktopRestoreScenario();DesktopMenuScenario();ImmediateRestackScenario();
+        DestroyWindow(resident);
+    });test.join();CloseDesktop(desktop);
     if(!failures)std::puts("PASS isolated display policy: fullscreen, multimonitor, families, late callbacks and application ceilings");
     return failures?1:0;
 }

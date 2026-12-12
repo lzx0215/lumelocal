@@ -66,6 +66,58 @@ test('Edge shows and restores each closed organizer window in place',{
   }
 });
 
+test('真实 Edge：查看收纳不迁移原件，打开文件夹和迁移只针对当前收纳框',{
+  skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:60000,
+},async()=>{
+  const harness=await createBrowserHarness(path.join(output,'physical-storage'));
+  let fixture;
+  try {
+    fixture=await createFixturePage(harness,{width:960,height:680});
+    const {page}=fixture;
+    const box='a316157e-37ed-447c-9548-4edbe67482ef';
+    const snapshot=(legacyCount,result='snapshot',saved=false)=>({
+      version:1,type:'organizer-state',enabled:true,running:true,locked:false,
+      material:'liquid-glass',materialStatus:'inactive',loadStatus:'loaded',error:'',
+      width:320,height:410,result,saved,title:'工作',count:4,mode:'expanded',layout:'icons',
+      instance:2,instances:2,selectedCollectionId:box,collectNew:false,
+      collections:[{id:'default',title:'桌面',enabled:true,running:true,count:5,legacyCount:5},
+        {id:box,title:'工作',enabled:true,running:true,count:4,legacyCount}],
+    });
+    const publish=async message=>{
+      assert.equal(validHostMessage(message),true);
+      await page.evaluate(message=>componentFixture.receive(message),message);
+    };
+    await publish(snapshot(2));
+    await page.evaluate(()=>componentFixture.navigate('organizer'));
+    const panel=page.locator('[data-settings-scope="organizer"]');await panel.waitFor();
+    const folder=panel.locator('[data-organizer-storage="open-folder"]');
+    const migrate=panel.locator('[data-organizer-storage="collect-references"]');
+    const commands=()=>page.evaluate(()=>componentFixture.commands.filter(c=>
+      c?.scope==='organizer'&&['open-folder','collect-references'].includes(c.action)));
+    assert.deepEqual(await commands(),[]);
+    assert.equal(await folder.isEnabled(),true);
+    assert.match(await migrate.textContent(),/移入本框旧项目（2）/);
+    await folder.click();
+    const open={version:1,scope:'organizer',action:'open-folder',collectionId:box};
+    assert.deepEqual(await commands(),[open]);
+    await publish(snapshot(2,'applied',true));
+    await migrate.click();
+    const collect={...open,action:'collect-references'};
+    assert.deepEqual(await commands(),[open,collect]);
+    // The confirmation and file operations belong to the native host. A
+    // cancelled or unchanged response must keep the action available.
+    await publish(snapshot(2,'applied',false));
+    assert.equal(await migrate.isEnabled(),true);
+    assert.equal(await migrate.isVisible(),true);
+    await migrate.click();
+    await publish(snapshot(0,'applied',true));
+    assert.equal(await migrate.isVisible(),false,'other boxes can still have legacy entries');
+    assert.equal(await folder.isEnabled(),true);
+    assert.deepEqual(await commands(),[open,collect,collect]);
+    assert.deepEqual(fixture.report.errors,[]);
+  } finally {await fixture?.context.close();await harness.close();}
+});
+
 test('真实 Edge：收纳开关即时反馈、等待状态、失败回滚与关闭',{
   skip:process.env.LUME_UI_BROWSER_TESTS!=='1',timeout:60000,
 },async()=>{
@@ -163,7 +215,10 @@ test('真实 Edge：中英文折叠收纳的大数量回执解除等待，材质
         const checkSettings=async count=>{
           const panel=page.locator('[data-settings-scope="organizer"]');await panel.waitFor();
           assert.doesNotMatch(await panel.textContent(),/已收纳项目|Collected items|\d+ 个项目|\d+ items?/);
-          assert.equal(await panel.locator('.setting-row').count(),2);
+          for(const selector of ['[data-organizer-title]','#organizer-material','#organizer-icon-scale',
+            '#organizer-icon-spacing','[data-action="organizer-show-names"]','[data-action="organizer-collect-new"]'])
+            assert.equal(await panel.locator('.setting-row').filter({has:page.locator(selector)}).count(),1,
+              `one settings row for ${selector}`);
           assert.equal(await panel.locator('#organizer-material').count(),1);
           assert.equal(await panel.locator('#organizer-icon-scale').inputValue(),String(iconScale));
           assert.equal(await panel.locator('[data-action="organizer-reset"]').isEnabled(),true);

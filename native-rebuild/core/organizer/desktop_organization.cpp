@@ -41,6 +41,28 @@ bool RuleMatches(const ClassificationRule& rule,bool isApplication,bool isFolder
     return false;
 }
 }
+std::vector<DesktopEntry> DesktopArrivals::Observe(const DesktopSnapshot& source,const TextKey& key){
+    std::vector<DesktopEntry> arrived;
+    if(!source.complete||!key)return arrived;
+    std::set<std::string> current;
+    for(const auto& entry:source.entries){
+        const auto path=NormalizeLocalPath(entry.item.path);
+        if(!path||*path!=entry.item.path||!ValidId(entry.item.id))return {};
+        auto identity=key(*path);if(identity.empty())return {};
+        if(!current.insert(identity).second)continue;
+        if(seeded_&&!previous_.count(identity)&&!returned_.count(identity))arrived.push_back(entry);
+    }
+    for(const auto& identity:current)returned_.erase(identity);
+    previous_=std::move(current);seeded_=true;
+    return arrived;
+}
+void DesktopArrivals::Ignore(std::string_view restoredPath,const TextKey& key){
+    if(!key)return;
+    if(const auto path=NormalizeLocalPath(restoredPath)){
+        auto identity=key(*path);
+        if(!identity.empty())returned_.insert(std::move(identity));
+    }
+}
 std::string MatchClassificationRule(const State& state,const DesktopEntry& entry){
     const bool isFolder=entry.targetFolder||entry.item.kind==ItemKind::Folder;
     const auto extension=FallbackExtension(entry);

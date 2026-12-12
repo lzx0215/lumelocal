@@ -114,6 +114,6 @@ DWORD DragPathsOutWithEffect(HWND source,const std::vector<std::wstring>& paths,
     return Drag(source,paths,false,allowed&(DROPEFFECT_COPY|DROPEFFECT_MOVE|DROPEFFECT_LINK)).effect;
 }
 DragOutResult DragPathsOutToDesktop(HWND source, const std::vector<std::wstring>& paths) {
-    return Drag(source, paths, true);
+    return Drag(source, paths, true, DROPEFFECT_COPY | DROPEFFECT_LINK | DROPEFFECT_MOVE);
 }
 }

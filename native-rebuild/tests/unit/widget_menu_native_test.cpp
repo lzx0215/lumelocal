@@ -102,7 +102,7 @@ int main()
         for(int i=0;i<row;++i)PostMessageW(window,WM_KEYDOWN,VK_DOWN,1);
     };
     const auto selectOrganizer=[&](bool canDelete,bool canRemove,int rootRow,int childRow,UINT expected,
-                                   bool canDeleteCollection=false){
+                                   bool canDeleteCollection=false,bool canCollectSelected=false){
         bool openedChild=false;
         std::thread menuDriver([&]{
             HWND root=waitForMenu(owner);
@@ -129,7 +129,7 @@ int main()
             if(IsWindow(root))PostMessageW(root,WM_KEYDOWN,VK_ESCAPE,1);
         });
         const auto selected=LumeWidgetMenu::ShowOrganizer(owner,{200,200},childRow%2==0,childRow>=2,true,false,
-            canDelete,canRemove,false,{},false,canDeleteCollection);
+            canDelete,canRemove,false,{},false,canDeleteCollection,canCollectSelected);
         menuDriver.join();
         if(selected==expected&&(childRow<0||openedChild))return true;
         std::cerr<<"FAIL organizer menu row "<<rootRow<<", child "<<childRow<<", opened submenu "<<openedChild
@@ -147,6 +147,8 @@ int main()
     organizerMenus=selectOrganizer(false,false,6,-1,1)&&organizerMenus;
     organizerMenus=selectOrganizer(false,false,6,-1,1,true)&&organizerMenus;
     organizerMenus=selectOrganizer(false,false,7,-1,LumeWidgetMenu::OrganizerDeleteCollection,true)&&organizerMenus;
+    organizerMenus=selectOrganizer(false,false,7,-1,LumeWidgetMenu::OrganizerOpenFolder)&&organizerMenus;
+    organizerMenus=selectOrganizer(false,true,9,-1,LumeWidgetMenu::OrganizerCollectSelected,false,true)&&organizerMenus;
     // A selected icon adds Move to collection before the icon deletion submenu.
     organizerMenus=selectOrganizer(true,true,4,0,LumeWidgetMenu::OrganizerRemoveIcon)&&organizerMenus;
     organizerMenus=selectOrganizer(true,true,4,1,LumeWidgetMenu::OrganizerDeleteIcon)&&organizerMenus;

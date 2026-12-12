@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "platform/windows/lume_window_ids.h"
 #include "platform/windows/widget_ui/window_layer_policy.h"
+#include "platform/windows/widget_ui/desktop_context_menu_recovery.h"
 #include <cwchar>
 
 namespace lume::platform::windows::desktop_level {
@@ -464,7 +465,7 @@ inline void Place(HWND window, bool show, bool raise) {
 }
 inline thread_local bool restackingDesktop = false;
 namespace detail {
-inline void RequestAllImpl(bool immediate, HWND (WINAPI* foreground)()) {
+inline void RequestAllImpl(bool immediate, HWND (WINAPI* foreground)(), HWND host = nullptr) {
     // Explorer may raise the desktop during Win+D before queued widget
     // messages or the fallback timer run. Our own UI-thread windows can
     // repair their order now; never wait on another window/render thread.
@@ -474,18 +475,40 @@ inline void RequestAllImpl(bool immediate, HWND (WINAPI* foreground)()) {
         explicit Scope(bool value) : previous(restackingDesktop) { if (value) restackingDesktop = true; }
         ~Scope() { restackingDesktop = previous; }
     } scope(direct);
-    struct Request { bool direct; HWND (WINAPI* foreground)(); } request{direct, foreground};
+    struct Request { bool direct; HWND host; HWND (WINAPI* foreground)(); } request{direct, direct && !host ? Host() : host, foreground};
     EnumWindows([](HWND window, LPARAM data) -> BOOL {
         const auto& request = *reinterpret_cast<Request*>(data);
         DWORD pid = 0;
         const DWORD thread = GetWindowThreadProcessId(window, &pid);
         if (pid != GetCurrentProcessId() || (!IsWindowVisible(window) && !window_layer::WantsDesktop(window)) ||
             !IsDesktopWidget(window)) return TRUE;
-        if (request.direct && thread == GetCurrentThreadId() && IsDesktopInteractionForeground(request.foreground(), Host()))
+        if (request.direct && thread == GetCurrentThreadId() && IsDesktopInteractionForeground(request.foreground(), request.host))
             SendMessageW(window, Message(), 0, 0);
         else PostMessageW(window, Message(), 0, 0);
         return TRUE;
     }, reinterpret_cast<LPARAM>(&request));
+}
+// Explorer can raise its icon host at the end of Show Desktop, after the
+// foreground notification was delivered. Verify the actual stacking before
+// asking windows to move. A taskbar click alone is never a desktop foreground.
+inline bool RepairCoveredResidents(HWND foreground, HWND host, HWND (WINAPI* readForeground)() = GetForegroundWindow) {
+    if (!IsDesktopForegroundWindow(foreground, host) || readForeground() != foreground) return false;
+    // A fullscreen app can be gone while the HWND is already in the right
+    // band, but its last content policy still parks rendering. Fix both parts.
+    bool stale = window_layer::context.foreground != foreground;
+    for (const auto& pair : window_layer::windows)
+        if (pair.second.contentOccluded && window_layer::ResidentDesktop(pair.second)) { stale = true; break; }
+    if (stale) window_layer::Refresh();
+    if (readForeground() != foreground) return false;
+    bool covered = false;
+    for (const auto& pair : window_layer::windows) {
+        const HWND window = pair.first;
+        if (window_layer::ResidentDesktop(pair.second) && pair.second.wanted &&
+            !pair.second.suppressed && !window_layer::Suppressed(window) &&
+            (IsIconic(window) || !IsWindowVisible(window) || Above(host, window))) { covered = true; break; }
+    }
+    if (covered) RequestAllImpl(true, readForeground, host);
+    return covered || stale;
 }
 } // namespace detail
 inline void RequestAll(bool immediate) { detail::RequestAllImpl(immediate, &GetForegroundWindow); }
@@ -522,10 +545,14 @@ public:
                                           WINEVENT_OUTOFCONTEXT);
         locationHook_ = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, nullptr, Location, 0, 0,
                                       WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        minimizeHook_ = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr, Minimized, 0, 0,
+                                        WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         Sweep();
         return true;
     }
     void Stop() {
+        contextMenus_.Reset();
+        revealUntil_ = 0;
         if (current_ == this) {
             window_layer::Stop();
             desktopPlacementAnchor.Reset();
@@ -534,12 +561,35 @@ public:
         if (hook_) { UnhookWinEvent(hook_); hook_ = nullptr; }
         if (foregroundHook_) { UnhookWinEvent(foregroundHook_); foregroundHook_ = nullptr; }
         if (locationHook_) { UnhookWinEvent(locationHook_); locationHook_ = nullptr; }
+        if (minimizeHook_) { UnhookWinEvent(minimizeHook_); minimizeHook_ = nullptr; }
         if (window_) { DestroyWindow(window_); window_ = nullptr; }
         if (current_ == this) current_ = nullptr;
     }
 private:
-    static constexpr UINT_PTR SweepTimer = 1, SettleTimer = 2, DesktopTimer = 3, PolicyTimer = 4;
+    static constexpr UINT_PTR SweepTimer = 1, SettleTimer = 2, DesktopTimer = 3, PolicyTimer = 4, RevealTimer = 5;
     static constexpr UINT PolicyMessage = WM_APP + 0x7d1;
+    static bool ShellTaskbar(HWND window, DWORD shellPid) {
+        DWORD pid = 0; GetWindowThreadProcessId(window, &pid);
+        if (!shellPid || pid != shellPid) return false;
+        return lume::window_ids::IsClass(window, L"Shell_TrayWnd") ||
+               lume::window_ids::IsClass(window, L"Shell_SecondaryTrayWnd");
+    }
+    void ArmReveal() {
+        // Stay responsive through Explorer's own minimize animation, then
+        // return to the existing idle policy cadence. Repeated shell events
+        // must not postpone a pending tick or keep the burst alive forever.
+        if (!revealUntil_ && SetTimer(window_, RevealTimer, 20, nullptr))
+            revealUntil_ = GetTickCount64() + 600;
+    }
+    static void CALLBACK Minimized(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+        if (!current_) return;
+        const HWND front = GetForegroundWindow();
+        if (window_layer::ShellDesktop(front) || ShellTaskbar(front, current_->hookProcess_)) current_->ArmReveal();
+    }
+    void RepairIfDesktop() {
+        const HWND front = GetForegroundWindow();
+        if (window_layer::ShellDesktop(front)) detail::RepairCoveredResidents(front, Host());
+    }
     static void CALLBACK Location(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG, DWORD, DWORD) {
         if (current_ && !current_->policyPending_ && object == OBJID_WINDOW && window == GetForegroundWindow())
             current_->policyPending_=PostMessageW(current_->window_, PolicyMessage, 0, 0)!=FALSE;
@@ -555,6 +605,7 @@ private:
         return pid;
     }
     void Hook() {
+        contextMenus_.Reset();
         if (hook_) { UnhookWinEvent(hook_); hook_ = nullptr; }
         hookProcess_ = ShellProcess();
         hook_ = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_REORDER, nullptr, Event, hookProcess_, 0,
@@ -567,8 +618,15 @@ private:
         SetTimer(window_, SweepTimer, SweepMs, nullptr);
         RequestAll();
     }
-    static void CALLBACK Event(HWINEVENTHOOK, DWORD, HWND window, LONG object, LONG child, DWORD, DWORD) {
+    static void CALLBACK Event(HWINEVENTHOOK hook, DWORD event, HWND window, LONG object, LONG child, DWORD thread, DWORD time) {
+        if (current_ && hook == current_->hook_ && event == EVENT_OBJECT_REORDER &&
+            window == GetDesktopWindow() && child == CHILDID_SELF && (object == OBJID_CLIENT || object == OBJID_WINDOW)) {
+            current_->RepairIfDesktop();
+            return;
+        }
         if (!current_ || object != OBJID_WINDOW || child != CHILDID_SELF || !window) return;
+        if (hook == current_->hook_ && (event == EVENT_OBJECT_SHOW || event == EVENT_OBJECT_HIDE))
+            current_->contextMenus_.Event(event, window, thread, time, current_->hookProcess_);
         if (GetAncestor(window, GA_PARENT) != GetDesktopWindow()) return;
         wchar_t name[16]{};
         if (!GetClassNameW(window, name, 16) || (wcscmp(name, L"WorkerW") && wcscmp(name, L"Progman"))) return;
@@ -578,15 +636,24 @@ private:
         }
         SetTimer(current_->window_, SettleTimer, SettleMs, nullptr);
     }
-    static void CALLBACK Foreground(HWINEVENTHOOK, DWORD, HWND window, LONG, LONG, DWORD, DWORD) {
-        if (current_) ForegroundChanged(window);
+    static void CALLBACK Foreground(HWINEVENTHOOK hook, DWORD, HWND window, LONG, LONG, DWORD, DWORD time) {
+        if (current_ && hook == current_->foregroundHook_) {
+            current_->contextMenus_.Foreground(window, current_->hookProcess_, time);
+            ForegroundChanged(window, &GetForegroundWindow);
+        }
     }
 public:
-    // Called for every foreground change; public for tests.
-    static void ForegroundChanged(HWND window) {
+    // The menu recovery tracks the original events in order. Layer placement
+    // needs the foreground *now*: an asynchronously delivered taskbar event
+    // must not cancel desktop recovery after Explorer has already raised it.
+    // Tests on a non-input desktop supply their foreground explicitly.
+    static void ForegroundChanged(HWND window, HWND (WINAPI* readCurrent)() = nullptr) {
         window_layer::Refresh();
+        if (readCurrent) window = readCurrent();
         const bool wasDesktop = foregroundDesktop != nullptr;
         const HWND host = Host();
+        if (current_ && (IsDesktopForegroundWindow(window, host) || ShellTaskbar(window, current_->hookProcess_)))
+            current_->ArmReveal();
         foregroundDesktop = IsDesktopInteractionForeground(window, host) ? host : nullptr;
         if (foregroundDesktop) {
             if(IsDesktopForegroundWindow(window,host))selectedWidget = nullptr;
@@ -620,9 +687,17 @@ private:
         if (message == PolicyMessage || (message == WM_TIMER && w == PolicyTimer)) {
             self->policyPending_=false;
             window_layer::Refresh();
+            self->RepairIfDesktop();
             if(self->slowPolicy_!=window_layer::balancedPolicyIdle) {
                 self->slowPolicy_=window_layer::balancedPolicyIdle;
                 SetTimer(window,PolicyTimer,self->slowPolicy_ ? 1500 : 250,nullptr);
+            }
+            return 0;
+        }
+        if (message == WM_TIMER && w == RevealTimer) {
+            self->RepairIfDesktop();
+            if (GetTickCount64() >= self->revealUntil_) {
+                KillTimer(window, RevealTimer); self->revealUntil_ = 0;
             }
             return 0;
         }
@@ -647,8 +722,10 @@ private:
         return DefWindowProcW(window, message, w, l);
     }
     static inline Watcher* current_ = nullptr;
+    desktop_context_menu::Recovery contextMenus_;
     HWND window_ = nullptr;
-    HWINEVENTHOOK hook_ = nullptr, foregroundHook_ = nullptr, locationHook_ = nullptr;
+    HWINEVENTHOOK hook_ = nullptr, foregroundHook_ = nullptr, locationHook_ = nullptr, minimizeHook_ = nullptr;
+    ULONGLONG revealUntil_ = 0;
     DWORD hookProcess_ = 0;
     UINT taskbarCreated_ = 0;
     unsigned sweeps_ = 0;

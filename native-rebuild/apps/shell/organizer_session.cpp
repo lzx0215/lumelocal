@@ -11,6 +11,7 @@
 #include "platform/windows/organizer/organizer_drop_target.h"
 #include "platform/windows/organizer/organizer_motion.h"
 #include "platform/windows/organizer/desktop_organizer_source.h"
+#include "platform/windows/organizer/organizer_storage.h"
 #include "core/organizer/organizer_interaction.h"
 #include "platform/windows/widget_ui/native_widget_window.h"
 #include "platform/windows/widget_ui/LumeWidgetMenu.h"
@@ -589,7 +590,7 @@ struct OrganizerSession::Impl {
                             const auto source=owner.exportSourceCollection;
                             const auto ids=owner.exportItemIds;
                             bool changed=false;
-                            const bool ok=owner.Apply([&](auto& s){
+                            const bool ok=owner.storage?owner.CollectIds(target,ids):owner.Apply([&](auto& s){
                                 changed=organizer::MoveItems(s,source,target,ids,PathKey,true)==organizer::Change::Changed;
                                 if(changed)if(auto* dest=organizer::Find(s,target);dest&&dest->parent.empty()&&!dest->enabled)
                                     dest->enabled=true;
@@ -600,7 +601,7 @@ struct OrganizerSession::Impl {
                         const bool ok=owner.AddPaths(target,paths);
                         if(ok&&owner.exporting)owner.exportDropCollection=target;
                         owner.Publish(!ok);return ok;
-                    }))
+                    },false,static_cast<bool>(owner.storage)))
                     dropWindow=window.Handle();
             }
             PositionEditor();
@@ -947,7 +948,8 @@ struct OrganizerSession::Impl {
                 const WidgetRect r{(width-size)/2,labelHeight+labelGap,size,size};
                 if(!canvas.ImageBitmap(icons.Find(Wide(found->path)),r,.8f))canvas.Rounded(r,size*.22f,0xffffff,.14f);
                 const auto count=interaction.Dragged().size();
-                const std::wstring label=count>1?L"移除 "+std::to_wstring(count)+L" 项":L"移除";
+                const std::wstring verb=owner.storage?L"移出收纳":L"移除";
+                const std::wstring label=count>1?verb+L" "+std::to_wstring(count)+L" 项":verb;
                 const float labelWidth=canvas.MeasureText(label,12)+22;
                 const WidgetRect pill{(width-labelWidth)/2,0,labelWidth,labelHeight};
                 canvas.Rounded(pill,8,0x1c1c1e,.78f);
@@ -1014,7 +1016,7 @@ struct OrganizerSession::Impl {
             const auto focus=view.selected&&*view.selected<c->items.size()&&*view.selected!=index?
                 c->items[*view.selected].id:std::string{};
             pressed.reset();dragging=false;if(GetCapture()==window.Handle())ReleaseCapture();
-            const bool ok=owner.Apply([&](auto& state){organizer::RemoveItem(state,content,itemId);});
+            const bool ok=owner.ReturnItems(content,{itemId});
             if(ok){
                 view.selected.reset();c=Collection();
                 for(std::size_t i=0;c&&!focus.empty()&&i<c->items.size();++i)if(c->items[i].id==focus)view.selected=i;
@@ -1027,9 +1029,7 @@ struct OrganizerSession::Impl {
             if(ids.empty()||!Collection())return;
             pressed.reset();dragging=false;if(GetCapture()==window.Handle())ReleaseCapture();
             if(content.empty())content=ContentId();
-            const bool ok=owner.Apply([&](auto& state){
-                for(const auto& item:ids)organizer::RemoveItem(state,content,item);
-            });
+            const bool ok=owner.ReturnItems(content,ids);
             if(ok){interaction.Clear();view.selected.reset();SyncSelection();}
             owner.Publish(!ok);
         }
@@ -1158,7 +1158,8 @@ struct OrganizerSession::Impl {
             const auto command=LumeWidgetMenu::ShowOrganizer(window.Handle(),point,
                 c->mode==organizer::Mode::Collapsed,c->layout==organizer::Layout::List,c->frosted,c->locked,
                 owner.desktopSource.CanRecycle(paths),!paths.empty(),c->transparent,moveTargets,canDetach,
-                tabId!=organizer::DefaultCollectionId);
+                tabId!=organizer::DefaultCollectionId,owner.storage&&std::any_of(paths.begin(),paths.end(),
+                    [&](const auto& path){return !owner.Owned(tabId,path);}));
             menu=false;Gdiplus::GdiplusShutdown(token);
             if(command==1||command==LumeWidgetMenu::OrganizerDeleteCollection){
                 if(ContentId()==tabId)Command(command);
@@ -1172,6 +1173,10 @@ struct OrganizerSession::Impl {
                     const bool ok=owner.Apply([&](auto& s){organizer::DetachTab(s,tabId,detachBounds);});
                     owner.Publish(!ok);
                 }
+            }
+            else if(command==LumeWidgetMenu::OrganizerOpenFolder){owner.Publish(!owner.OpenFolder(tabId));}
+            else if(command==LumeWidgetMenu::OrganizerCollectSelected){
+                if(ContentId()==tabId)owner.Publish(!owner.ConfirmCollect(window.Handle(),tabId,selectedIds));
             }
             else if(command==LumeWidgetMenu::OrganizerDeleteIcon)DeleteIcons(paths);
             else if(command==LumeWidgetMenu::OrganizerRemoveIcon){
@@ -1503,8 +1508,16 @@ struct OrganizerSession::Impl {
             }
             if(message==WM_LBUTTONUP&&pressed){
                 const auto hit=hitAt(),down=*pressed;const bool moved=dragging;
-                if(interaction.Dragging()&&RemoveGhostShown()){
-                    const auto ids=interaction.Dragged();CancelDrag();RemoveIds(ids);lastClick=0;return 0;
+                if(interaction.Dragging()){
+                    POINT screen{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ClientToScreen(hwnd,&screen);
+                    RECT frame{};GetWindowRect(hwnd,&frame);
+                    const bool outside=!PtInRect(&frame,screen);
+                    // A failed preview paint must not prevent returning the real file.
+                    // Hide it before asking Explorer which window is under the cursor.
+                    const bool preview=RemoveGhostShown();if(outside)HideRemoveGhost();
+                    if(outside && (owner.storage ? !owner.OtherOrganizerAt(*this,screen)&&owner.overDesktop(screen) : preview)){
+                        const auto ids=interaction.Dragged();CancelDrag();RemoveIds(ids);lastClick=0;return 0;
+                    }
                 }
                 if(interaction.Dragging()){
                     pointer=ClientPoint(hwnd,l);PreviewDrag(*pointer);CommitDrag(InViewport(*pointer));lastClick=0;return 0;
@@ -1651,10 +1664,14 @@ struct OrganizerSession::Impl {
         OrganizerIconCache icons{OrganizerIconCache::Loader{},true,MaxOrganizerViewportIconPaths};
         std::atomic_bool iconUpdatePosted{false};NativeWidgetWindow window;
     };
-    Impl(HINSTANCE instance,std::string path,Notify notify,std::function<void()> settings,settings::IFileStore* files,OpenTarget open,DragTargets drag,bool automaticDesktop,std::vector<std::wstring> desktopRoots):
+    Impl(HINSTANCE instance,std::string path,Notify notify,std::function<void()> settings,settings::IFileStore* files,OpenTarget open,DragTargets drag,bool automaticDesktop,std::vector<std::wstring> desktopRoots,
+        std::shared_ptr<OrganizerStorage> physicalStorage):
         instance(instance),path(std::move(path)),notify(std::move(notify)),openSettings(std::move(settings)),open(std::move(open)),drag(std::move(drag)),
         store(files?*files:localFiles,PathKey),loaded(store.Load(this->path)),state(std::move(loaded.value)),automaticDesktop(automaticDesktop),
-        desktopSource(instance,[this](auto snapshot){SynchronizeDesktop(std::move(snapshot));},std::move(desktopRoots)){
+        storage(physicalStorage ? std::move(physicalStorage) :
+            (automaticDesktop && !files && desktopRoots.empty() && !this->path.empty() ?
+                std::make_shared<OrganizerStorage>(OrganizerStorage::Default()) : nullptr)),
+        desktopSource(instance,[this](auto snapshot){SynchronizeDesktop(std::move(snapshot));},std::move(desktopRoots),storage?storage->Root().wstring():std::wstring{}){
         if(automaticDesktop&&loaded.state==organizer::LoadState::Fresh)state=organizer::DesktopDefaults();
         if(loaded.state==organizer::LoadState::Fresh||loaded.state==organizer::LoadState::Failed)
             for(auto& entry:state.collections)entry.enabled=false;
@@ -1667,6 +1684,7 @@ struct OrganizerSession::Impl {
             (void)hwnd;
             return OpenOrganizerTarget(target);
         };
+        if(storage)overDesktop=[](POINT point){return OverDesktop(point);};
         if(!this->drag)this->drag=[](HWND hwnd,const std::vector<std::wstring>& paths){
             const auto result=DragPathsOutToDesktop(hwnd,paths);
             return result.desktop||result.organizer;
@@ -1768,6 +1786,7 @@ struct OrganizerSession::Impl {
             nlohmann::json row={{"id",c.id},{"title",c.title},{"enabled",c.enabled},
                 {"running",owner&&Handle(owner->id)!=nullptr},{"count",c.items.size()}};
             if(c.parent.empty()&&c.windowHidden)row["windowHidden"]=true;
+            if(storage)row["legacyCount"]=std::count_if(c.items.begin(),c.items.end(),[&](const auto& x){return !Owned(c.id,x.path);});
             collections.push_back(std::move(row));
         }
         nlohmann::json value={{"version",1},{"type","organizer-state"},{"enabled",item?item->enabled:false},
@@ -1788,7 +1807,7 @@ struct OrganizerSession::Impl {
         });
         value["instances"]=std::max<std::size_t>(1,instances.size());
         value["instance"]=shown==instances.end()?1:static_cast<int>(shown-instances.begin())+1;
-        value["collectNew"]=state.newEntries.enabled;
+        value["collectNew"]=storage?state.collectNewFiles:state.newEntries.enabled;
         value["canDetach"]=host&&organizer::Tabs(state,host->id).size()>1;
         nlohmann::json rules=nlohmann::json::array();
         for(const auto& r:state.rules){
@@ -1802,8 +1821,15 @@ struct OrganizerSession::Impl {
         for(const auto& c:state.collections){
             for(const auto& entry:c.items){
                 items.push_back({{"id",entry.id},{"name",entry.name},{"kind",ItemKindName(entry.kind)},
-                    {"collectionId",c.id},{"pinned",entry.pinned}});
+                    {"collectionId",c.id},{"pinned",entry.pinned},{"managed",storage&&Owned(c.id,entry.path)}});
             }
+        }
+        if(storage&&lastDesktopSnapshot){
+            std::set<std::string> shownPaths;
+            for(const auto& c:state.collections)for(const auto& it:c.items)shownPaths.insert(PathKey(it.path));
+            for(const auto& e:lastDesktopSnapshot->entries)if(!shownPaths.count(PathKey(e.item.path)))
+                items.push_back({{"id",e.item.id},{"name",e.item.name},{"kind",ItemKindName(e.item.kind)},
+                    {"collectionId",""},{"pinned",false},{"managed",false}});
         }
         value["items"]=std::move(items);
         return Wide(value.dump());
@@ -1831,7 +1857,7 @@ struct OrganizerSession::Impl {
     bool Runtime(){
         organizer::SyncGroups(state);
         const auto* root=organizer::Find(state,organizer::DefaultCollectionId);const bool enabled=root&&root->enabled;
-        if(!enabled)desktopSource.Stop();
+        if(!enabled){desktopSource.Stop();arrivals.Reset();lastDesktopSnapshot.reset();}
         for(auto it=entries.begin();it!=entries.end();){
             const auto* c=organizer::Find(state,it->first);const bool host=c&&c->parent.empty();
             if(!enabled||!host||!c->enabled||c->windowHidden)it->second->Stop();
@@ -1840,6 +1866,10 @@ struct OrganizerSession::Impl {
             if(!host){retired.push_back(std::move(it->second));it=entries.erase(it);}else ++it;
         }
         if(!enabled)return true;
+        if(storage)for(const auto& box:state.collections)if(!preparedFolders.count(box.id)){
+            std::error_code ec;if(!storage->EnsureFolder(box.id,ec))return StorageFailure(ec);
+            preparedFolders.insert(box.id);
+        }
         PlaceDesktopDefaults();
         AssignGlassSlots();
         for(const auto& collection:state.collections){
@@ -1850,20 +1880,27 @@ struct OrganizerSession::Impl {
             if(!entry->Configure())return false;
         }
         if(automaticDesktop){
-            if(Running())return desktopSource.Start();
+            if(storage||Running())return desktopSource.Start();
             desktopSource.Stop();
         }
         return true;
     }
     bool Restore(){if(stopped)return false;
         if(automaticDesktop)organizer::EnsureDesktopCollections(state);
+        bool diskChanged=false;
+        if(storage){
+            auto next=state;if(!ReadBoxes(next,diskChanged))return false;
+            if(diskChanged)state=std::move(next);
+        }
         applying=true;const bool ok=Runtime();applying=false;if(!ok){desktopSource.Stop();error="runtime";for(auto& pair:entries)pair.second->Stop();}
         // A slot handed out here is kept: handing it out again at the next
         // start would copy the first window's glass over what was tuned since.
-        if(ok&&std::exchange(glassSlotsAssigned,false))store.Save(path,state);
+        if(ok&&(std::exchange(glassSlotsAssigned,false)||diskChanged)&&!store.Save(path,state)){error="save";return false;}
         return ok;}
     void SynchronizeDesktop(organizer::DesktopSnapshot snapshot){
-        if(stopped||applying||!automaticDesktop||!snapshot.complete||!Running())return;
+        if(stopped||applying||!automaticDesktop)return;
+        if(storage){SyncPhysical(std::move(snapshot));return;}
+        if(!snapshot.complete||!Running())return;
         lastDesktopSnapshot=snapshot;
         for(const auto& [id,entry]:entries){
             (void)id;
@@ -1892,7 +1929,7 @@ struct OrganizerSession::Impl {
         }else if(result.limited){error="limit";if(notify)notify(State(),false);}
     }
     bool ReconcileRules(organizer::State& next){
-        if(!lastDesktopSnapshot||!lastDesktopSnapshot->complete)return false;
+        if(storage||!lastDesktopSnapshot||!lastDesktopSnapshot->complete)return false;
         auto synced=next;
         const auto result=organizer::SyncDesktop(synced,*lastDesktopSnapshot,PathKey,CreateUuid());
         if(result.changed){
@@ -1931,16 +1968,30 @@ struct OrganizerSession::Impl {
         }
     }
     bool Apply(const std::function<void(organizer::State&)>& update){
+        return CommitChanges([&](auto& next){update(next);return true;},nullptr);
+    }
+    bool CommitChanges(const std::function<bool(organizer::State&)>& update,
+                       std::vector<OrganizerStorageMove>* journal){
         if(stopped||applying)return false;
         struct SelectionSnapshot{organizer::Interaction interaction;std::optional<std::size_t> focus;};
         std::map<std::string,SelectionSnapshot> selections;
         for(const auto& [id,entry]:entries)selections.emplace(id,SelectionSnapshot{entry->interaction,entry->view.selected});
         retired.clear();
-        applying=true;CaptureBounds();const auto previous=state;update(state);
-        const bool runtime=Runtime();
-        if(runtime)CaptureBounds();
-        if(!runtime||!store.Save(path,state)){
-            state=previous;const bool rollback=Runtime();error=rollback?(runtime?"save":"runtime"):"rollback";
+        applying=true;CaptureBounds();const auto previous=state;
+        bool changed=false,runtime=false,saved=false;
+        try {
+            changed=update(state);
+            runtime=changed && Runtime();
+            if(runtime){CaptureBounds();saved=store.Save(path,state);}
+        } catch(const std::exception&) {error="runtime";}
+
+        if(!saved){
+            const auto cause=changed?(runtime?"save":"runtime"):error;
+            bool restored=true;
+            if(journal)for(auto move=journal->rbegin();move!=journal->rend();++move){
+                std::error_code ec;if(!storage->Undo(*move,ec))restored=false;
+            }
+            state=previous;const bool rollback=Runtime();error=rollback&&restored?(cause.empty()?"invalid":cause):"rollback";
             if(!rollback)for(auto& pair:entries)pair.second->Stop();
             else for(auto& [id,entry]:entries){
                 const auto found=selections.find(id);if(found==selections.end())continue;
@@ -1951,6 +2002,8 @@ struct OrganizerSession::Impl {
         }
         loaded.state=organizer::LoadState::Loaded;error.clear();applying=false;return true;
     }
+    #include "apps/shell/organizer_storage_session.inc"
+
     bool AddPaths(std::string_view collectionId,const std::vector<std::string>& paths){
         auto* collection=organizer::Find(state,collectionId);
         if(stopped||applying||!collection)return false;
@@ -1961,6 +2014,7 @@ struct OrganizerSession::Impl {
             if(remaining<overhead||input.size()>remaining-overhead){error="invalid";return false;}
             pathBytes+=input.size()+overhead;
         }
+        if(storage)return CollectPaths(std::string(collectionId),paths);
         // This reserve is only an initial allocation; accepted items may grow.
         std::vector<organizer::Item> items;items.reserve(std::min<std::size_t>(paths.size(),256));
         // One unusable path no longer rejects the batch: add the rest and
@@ -1994,7 +2048,9 @@ struct OrganizerSession::Impl {
         const bool frosted=collection&&collection->frosted;
         const bool transparent=collection&&collection->transparent;
         bool limitHit=false;
-        const bool ok=Apply([&](auto& value){
+        const bool ok=storage?CollectIntoNew(id,u8"新建收纳",
+            organizer::Bounds{bounds.x+32,bounds.y+32,organizer::NewCollectionDefaultWidth,organizer::NewCollectionDefaultHeight},
+            frosted,transparent,itemIds):Apply([&](auto& value){
             const auto change=organizer::CreateCollection(value,id,u8"新建收纳",
                 organizer::Bounds{bounds.x+32,bounds.y+32,organizer::NewCollectionDefaultWidth,organizer::NewCollectionDefaultHeight});
             if(change==organizer::Change::Limit){limitHit=true;return;}
@@ -2012,7 +2068,7 @@ struct OrganizerSession::Impl {
     }
     void MoveToExistingCollection(Entry& source,const std::string& fromId,const std::string& targetId,const std::vector<std::string>& itemIds){
         if(!organizer::Find(state,targetId))return;
-        const bool ok=Apply([&](auto& value){
+        const bool ok=storage?CollectIds(targetId,itemIds):Apply([&](auto& value){
             if(organizer::MoveItems(value,fromId,targetId,itemIds,PathKey,true)==organizer::Change::Changed){
                 if(auto* target=organizer::Find(value,targetId);target&&target->parent.empty()&&!target->enabled)
                     target->enabled=true;
@@ -2090,10 +2146,22 @@ struct OrganizerSession::Impl {
             }
             return State(true,saved);
         }
+        if(storage && (action=="open-folder"||action=="collect-references")){
+            if(doc.size()!=4||!doc.contains("collectionId")||!doc["collectionId"].is_string()){
+                error="invalid";return State(true,false);
+            }
+            const auto id=doc["collectionId"].get<std::string>();
+            const auto* box=organizer::Find(state,id);if(!box){error="invalid";return State(true,false);}
+            if(action=="open-folder"){const bool ok=OpenFolder(id);return State(true,ok);}
+            std::vector<std::string> ids;
+            for(const auto& it:box->items)if(!Owned(id,it.path))ids.push_back(it.id);
+            const bool ok=ConfirmCollect(GetActiveWindow(),id,ids);return State(true,ok);
+        }
         const auto hasItem=[&](const std::string& id){
             for(const auto& c:state.collections)
                 for(const auto& entry:c.items)if(entry.id==id)return true;
-            return false;
+            return storage&&lastDesktopSnapshot&&std::any_of(lastDesktopSnapshot->entries.begin(),lastDesktopSnapshot->entries.end(),
+                [&](const auto& e){return e.item.id==id;});
         };
         const auto refreshLive=[&]{
             if(automaticDesktop&&(!lastDesktopSnapshot||!lastDesktopSnapshot->complete)&&desktopSource.Running())
@@ -2239,7 +2307,7 @@ struct OrganizerSession::Impl {
             const bool frosted=shownHost&&shownHost->frosted;
             const bool transparent=shownHost&&shownHost->transparent;
             const auto bounds=StandaloneBoundsForHost(shownHost);
-            const bool saved=Apply([&](auto& s){
+            const bool saved=storage?CollectIntoNew(newId,*title,bounds,frosted,transparent,itemIds):Apply([&](auto& s){
                 if(organizer::CreateCollection(s,newId,*title,bounds)==organizer::Change::Changed){
                     if(auto* added=organizer::Find(s,newId)){
                         added->frosted=frosted;added->transparent=transparent;
@@ -2290,7 +2358,7 @@ struct OrganizerSession::Impl {
                 error="invalid";return State(true,false);
             }
             for(const auto& itemId:itemIds)if(!hasItem(itemId)){error="invalid";return State(true,false);}
-            const bool saved=Apply([&](auto& s){
+            const bool saved=storage?CollectIds(targetId,itemIds):Apply([&](auto& s){
                 if(organizer::MoveItemsToCollection(s,targetId,itemIds,PathKey,true)==organizer::Change::Changed){
                     if(auto* target=organizer::Find(s,targetId);target&&target->parent.empty()&&!target->enabled)
                         target->enabled=true;
@@ -2320,7 +2388,11 @@ struct OrganizerSession::Impl {
         }
         if(command==ui::PageCommand::OrganizerCollectNewOn||command==ui::PageCommand::OrganizerCollectNewOff){
             const bool on=command==ui::PageCommand::OrganizerCollectNewOn;
-            const bool saved=Apply([&](auto& s){s.newEntries.enabled=on;});
+            // Discard any queued desktop scan from before consent. The first
+            // scan from the restarted observer forms the new baseline.
+            if(storage && on && !state.collectNewFiles)desktopSource.Stop();
+            const bool saved=Apply([&](auto& s){if(storage)s.collectNewFiles=on;else s.newEntries.enabled=on;});
+            if(saved&&storage){arrivals.Reset();desktopSource.Refresh();}
             return State(true,saved);
         }
         // The page's settings are those of one window: its host and its tabs.
@@ -2369,7 +2441,8 @@ struct OrganizerSession::Impl {
     void Native(Entry& entry,WidgetAction action,const widget::Preferences& bounds){
         if(stopped||applying)return;
         if(action==WidgetAction::Settings){Select(entry.id);if(openSettings)openSettings();return;}
-        if(!entry.Collection()||action==WidgetAction::Refresh)return;
+        if(!entry.Collection())return;
+        if(action==WidgetAction::Refresh){if(storage)desktopSource.Refresh();return;}
         const auto request=materialSelection;
         if(action==WidgetAction::Liquid||action==WidgetAction::Frosted||action==WidgetAction::Transparent){
             // The choice is applied through the page's command, to this window.
@@ -2488,6 +2561,7 @@ struct OrganizerSession::Impl {
             return !stopped&&found!=entries.end()&&found->second.get()==&entry&&organizer::Find(state,tabId)
                 ?answer:IDCANCEL;
         };
+        if(storage){DeletePhysicalCollection(entry,tabId,confirm);return;}
         int choice=IDNO;
         if(tab->items.empty()){
             const auto text=L"要删除空收纳盒“"+Wide(tab->title)+L"”吗？";
@@ -2539,11 +2613,15 @@ struct OrganizerSession::Impl {
     std::function<void(uint32_t)> glassInherit;
     std::function<void()> glassChanged;
     std::optional<organizer::DesktopSnapshot> lastDesktopSnapshot;
+    std::shared_ptr<OrganizerStorage> storage;
+    std::set<std::string> preparedFolders;
+    organizer::DesktopArrivals arrivals;
     DesktopOrganizerSource desktopSource;
 };
 OrganizerSession::OrganizerSession(HINSTANCE instance,std::string path,Notify notify,std::function<void()> settings,
-    settings::IFileStore* files,OpenTarget open,DragTargets drag,bool automaticDesktop,std::vector<std::wstring> desktopRoots):
-    impl_(std::make_unique<Impl>(instance,std::move(path),std::move(notify),std::move(settings),files,std::move(open),std::move(drag),automaticDesktop,std::move(desktopRoots))){}
+    settings::IFileStore* files,OpenTarget open,DragTargets drag,bool automaticDesktop,std::vector<std::wstring> desktopRoots,
+    std::shared_ptr<OrganizerStorage> storage):
+    impl_(std::make_unique<Impl>(instance,std::move(path),std::move(notify),std::move(settings),files,std::move(open),std::move(drag),automaticDesktop,std::move(desktopRoots),std::move(storage))){}
 OrganizerSession::~OrganizerSession()=default;
 bool OrganizerSession::Restore(){return impl_->Restore();}
 void OrganizerSession::SetMaterialSelectionHandler(MaterialSelectionHandler handler){impl_->materialSelection=std::move(handler);}
@@ -2565,6 +2643,9 @@ HWND OrganizerSession::Handle()const{return Handle(organizer::DefaultCollectionI
 HWND OrganizerSession::Handle(std::string_view id)const{return impl_->Handle(id);}
 bool OrganizerSession::AddPaths(const std::vector<std::string>& paths){return AddPaths(organizer::DefaultCollectionId,paths);}
 bool OrganizerSession::AddPaths(std::string_view id,const std::vector<std::string>& paths){return impl_->AddPaths(id,paths);}
+bool OrganizerSession::ReturnItemsToDesktop(std::string_view id,const std::vector<std::string>& ids){
+    return impl_->ReturnItems(std::string(id),ids);
+}
 const organizer::State& OrganizerSession::Snapshot()const{return impl_->state;}
 void OrganizerSession::SynchronizeDesktop(organizer::DesktopSnapshot snapshot){impl_->SynchronizeDesktop(std::move(snapshot));}
 void OrganizerSession::DropHoverForTest(std::string_view id,POINT client,bool active){

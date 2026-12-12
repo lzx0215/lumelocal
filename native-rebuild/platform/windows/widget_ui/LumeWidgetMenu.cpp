@@ -1045,7 +1045,7 @@ UINT LumeWidgetMenu::ShowRadial(HWND owner, POINT position, bool frosted, bool n
     };
     return ShowPopup(owner, position, MenuKind::Root, 0, 0, 100, false, &items, MaterialMenu::Widget(frosted,none));
 }
-UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool list,bool frosted,bool locked,bool canDelete,bool canRemove,bool none,const std::vector<Action>& moveTargets,bool canDetach,bool canDeleteCollection)
+UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool list,bool frosted,bool locked,bool canDelete,bool canRemove,bool none,const std::vector<Action>& moveTargets,bool canDetach,bool canDeleteCollection,bool canCollectSelected)
 {
     std::vector<MenuItem> items{
         {L"显示方式",0,MenuKind::OrganizerDisplay,MenuIcon::Size},
@@ -1072,6 +1072,9 @@ UINT LumeWidgetMenu::ShowOrganizer(HWND owner,POINT position,bool collapsed,bool
         {L"关闭组件",1,MenuKind::Root,MenuIcon::Close}
     });
     if (canDeleteCollection) items.push_back({L"删除收纳盒",OrganizerDeleteCollection,MenuKind::Root,MenuIcon::Trash});
+    items.push_back({L"打开收纳文件夹",OrganizerOpenFolder,MenuKind::Root,MenuIcon::None});
+    if (canCollectSelected)
+        items.push_back({L"将所选原件移入此框…",OrganizerCollectSelected,MenuKind::Root,MenuIcon::None});
 	return ShowPopup(owner,position,MenuKind::Root,0,0,100,false,&items,MaterialMenu::Widget(frosted,none,OrganizerMaterialNone),0,0,false,Scope::Desktop,{collapsed,list,canDelete,canRemove});
 }
 

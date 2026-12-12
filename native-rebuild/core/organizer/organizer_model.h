@@ -85,6 +85,9 @@ struct State {
     bool applicationsRetired=false,filesRetired=false;
     NewEntries newEntries;
     std::vector<ClassificationRule> rules;
+    // Explicit permission to move future arrivals on the personal desktop.
+    // The legacy newEntries switch controlled references only.
+    bool collectNewFiles=false;
 };
 // Platform supplies Unicode case normalization; the domain owns no filesystem.
 using TextKey=std::function<std::string(std::string_view)>;

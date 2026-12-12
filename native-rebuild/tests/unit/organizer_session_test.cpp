@@ -89,6 +89,15 @@ LPARAM Point(HWND hwnd,platform::windows::WidgetRect rect){
     return MAKELPARAM(MulDiv(static_cast<int>(rect.x+rect.width/2),dpi?dpi:96,96),
         MulDiv(static_cast<int>(rect.y+rect.height/2),dpi?dpi:96,96));
 }
+SIZE ClientSizeInDip(HWND hwnd){
+    RECT client{};const auto dpi=static_cast<int>(GetDpiForWindow(hwnd));
+    Expect(dpi>0&&GetClientRect(hwnd,&client),"read the live organizer client geometry");
+    return {MulDiv(client.right,96,dpi),MulDiv(client.bottom,96,dpi)};
+}
+platform::windows::OrganizerLayout WindowLayout(HWND hwnd,const organizer::Collection& collection,const platform::windows::OrganizerViewState& view={}){
+    const auto size=ClientSizeInDip(hwnd);
+    return platform::windows::LayoutOrganizer(static_cast<float>(size.cx),static_cast<float>(size.cy),collection,view);
+}
 void Click(HWND hwnd,platform::windows::WidgetRect rect){
     const auto point=Point(hwnd,rect);
     SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,point);SendMessageW(hwnd,WM_LBUTTONUP,0,point);
@@ -1343,22 +1352,31 @@ int main(int argc,char** argv){
         auto reply=session.HandlePage(PageCommand::OrganizerEnable);
         Expect(reply&&reply->find(L"\"saved\":true")!=std::wstring::npos&&session.Running(),"native organizer enable saved");
         Expect((GetWindowLongPtrW(session.Handle(),GWL_EXSTYLE)&WS_EX_ACCEPTFILES)!=0,"only opted-in organizer accepts shell drops");
+        const auto firstSize=ClientSizeInDip(session.Handle());
         MINMAXINFO expandedLimits{};
         SendMessageW(session.Handle(),WM_GETMINMAXINFO,0,reinterpret_cast<LPARAM>(&expandedLimits));
         const auto expandedDpi=static_cast<int>(GetDpiForWindow(session.Handle()));
         Expect(expandedLimits.ptMinTrackSize.x==MulDiv(120,expandedDpi?expandedDpi:96,96),
-            "expanded organizer can be resized down to one icon column");
+            "expanded organizer can be resized to the minimum compact width");
         Expect(expandedLimits.ptMaxTrackSize.x==MulDiv(1200,expandedDpi?expandedDpi:96,96),
             "expanded organizer supports a wide layout on large screens");
         DropFiles(session.Handle(),{file.wstring(),shortcut.wstring(),(directory/"folder").wstring()});
         const auto* collection=organizer::Find(session.Snapshot(),"default");
         Expect(collection&&collection->items.size()==3&&collection->items[1].kind==organizer::ItemKind::Shortcut&&collection->items[1].name==u8"链接","file-drop message accepts real local targets with reference kinds and names");
         Expect(collection->iconScale==70,"new organizer defaults to 70 percent icons");
-        const auto oneColumn=LayoutOrganizer(120,392,*collection);
+        const auto compactDefault=LayoutOrganizer(120,392,*collection);
+        Expect(compactDefault.cells.size()==3&&compactDefault.cells[0].bounds.x<compactDefault.cells[1].bounds.x&&
+            compactDefault.cells[0].bounds.y==compactDefault.cells[1].bounds.y&&
+            compactDefault.cells[0].bounds.x==compactDefault.cells[2].bounds.x&&
+            compactDefault.cells[0].bounds.y<compactDefault.cells[2].bounds.y,
+            "70 percent icons fit two per row at the minimum compact width");
+        Expect(session.HandlePage(ui::ParsePageCommand(L"v1|organizer|iconScale|100")).has_value()&&
+            organizer::Find(session.Snapshot(),"default")->iconScale==100,"set full-size icons for one- and two-column wrap checks");
+        const auto oneColumn=LayoutOrganizer(120,392,*organizer::Find(session.Snapshot(),"default"));
         Expect(oneColumn.cells.size()==3&&oneColumn.cells[0].bounds.x==oneColumn.cells[1].bounds.x&&
             oneColumn.cells[0].bounds.x==oneColumn.cells[2].bounds.x,
             "one-column organizer layout keeps all icons inside a compact width");
-        const auto twoColumn=LayoutOrganizer(180,392,*collection);
+        const auto twoColumn=LayoutOrganizer(180,392,*organizer::Find(session.Snapshot(),"default"));
         Expect(twoColumn.cells.size()==3&&twoColumn.cells[0].bounds.x!=twoColumn.cells[1].bounds.x&&
             twoColumn.cells[0].bounds.x==twoColumn.cells[2].bounds.x,
             "two-column organizer layout keeps both icon columns inside the narrow width");
@@ -1386,19 +1404,21 @@ int main(int argc,char** argv){
         Expect(organizer::Find(session.Snapshot(),"default")->iconScale==120,"failed icon size save restores previous size");
         files.fail=false;session.HandlePage(ui::ParsePageCommand(L"v1|organizer|iconScale|100"));
         Expect(session.Running()&&IsWindow(session.Handle()),"completed file-drop extraction keeps organizer usable");
-        Expect(!session.AddPaths({(directory/"missing.txt").u8string()})&&collection->items.size()==3,"missing target rejected without partial changes");
-        Expect(session.AddPaths({file.u8string()})&&collection->items.size()==3,"duplicate path does not consume a slot");
+        Expect(!session.AddPaths({(directory/"missing.txt").u8string()})&&organizer::Find(session.Snapshot(),"default")->items.size()==3,"missing target rejected without partial changes");
+        Expect(session.AddPaths({file.u8string()})&&organizer::Find(session.Snapshot(),"default")->items.size()==3,"duplicate path does not consume a slot");
+        Expect(session.HandlePage(PageCommand::OrganizerFrostedGlass)&&organizer::Find(session.Snapshot(),"default")->frosted,
+            "start the material rollback check with a saved frosted preference");
         const auto previous=files.data["organizer.json"];files.fail=true;
         reply=session.HandlePage(PageCommand::OrganizerLiquidGlass);
         Expect(reply&&reply->find(L"\"error\":\"save\"")!=std::wstring::npos&&session.Running()&&
             organizer::Find(session.Snapshot(),"default")->frosted&&files.data["organizer.json"]==previous,"material save failure rolls back runtime");
         files.fail=false;session.HandlePage(PageCommand::OrganizerFrostedGlass);
         const auto bounds=organizer::Find(session.Snapshot(),"default")->bounds;
-        Expect(bounds&&bounds->width==420&&bounds->height==392,"source default dimensions persisted");
-        // Icons carry no remove button: clicks only select, and 删除图标 in the
-        // icon menu (command 13) takes the selected reference out.
+        Expect(bounds&&bounds->width==firstSize.cx&&bounds->height==firstSize.cy,"the initially fitted dimensions persist across preference changes");
+        // Icons carry no remove button. The menu command 移出收纳 removes a
+        // legacy reference, leaving the file untouched.
         const auto dpi=GetDpiForWindow(session.Handle());
-        const auto layout=LayoutOrganizer(420,392,*organizer::Find(session.Snapshot(),"default"));
+        const auto layout=WindowLayout(session.Handle(),*organizer::Find(session.Snapshot(),"default"));
         const auto cell=layout.cells.front().bounds;
         const auto cellPoint=MAKELPARAM(MulDiv(static_cast<int>(cell.x+cell.width-12),static_cast<int>(dpi),96),
             MulDiv(static_cast<int>(cell.y+12),static_cast<int>(dpi),96));
@@ -1407,7 +1427,7 @@ int main(int argc,char** argv){
         SendMessageW(session.Handle(),WM_LBUTTONUP,0,cellPoint);
         Expect(organizer::Find(session.Snapshot(),"default")->items.size()==3,"clicking where the remove button was never removes a reference");
         SendMessageW(session.Handle(),WM_COMMAND,13,0);
-        Expect(organizer::Find(session.Snapshot(),"default")->items.size()==2,"删除图标 removes the selected reference");
+        Expect(organizer::Find(session.Snapshot(),"default")->items.size()==2,"移出收纳 removes the selected legacy reference");
         Expect(std::filesystem::exists(file)&&std::filesystem::exists(shortcut),"reference removal never deletes source files");
         SendMessageW(session.Handle(),WM_CLOSE,0,0);
         Expect(!session.Handle()&&!session.Running()&&notifications>0&&OrganizerIconCache::ActiveWorkers()==0,
@@ -1451,7 +1471,7 @@ int main(int argc,char** argv){
         Expect(session.AddPaths(paths),"boundary fixtures added");
         const auto hwnd=session.Handle();
         const auto order=[&]{std::vector<std::string> ids;for(const auto& item:session.Snapshot().collections.front().items)ids.push_back(item.id);return ids;};
-        const auto layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        const auto layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         const auto initial=order();
         const auto groupPoint=Point(hwnd,layout.cells[2].bounds);
         Click(hwnd,layout.cells[0].bounds);
@@ -1473,7 +1493,7 @@ int main(int argc,char** argv){
         const auto second=Point(hwnd,layout.cells[1].bounds);
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON|MK_CONTROL,second);
         SendMessageW(hwnd,WM_LBUTTONUP,MK_CONTROL,second);
-        const auto searchLayout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        const auto searchLayout=WindowLayout(hwnd,session.Snapshot().collections.front());
         Click(hwnd,searchLayout.search);
         const auto editor=Editor(hwnd);Expect(editor!=nullptr,"boundary search editor opens");
         SendMessageW(editor,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"boundary-0"));
@@ -1483,7 +1503,7 @@ int main(int argc,char** argv){
         Expect(afterFilterDelete.size()==3&&std::find(afterFilterDelete.begin(),afterFilterDelete.end(),initial[0])==afterFilterDelete.end(),
             "remaining filtered multi-selection stays actionable after focused item disappears");
 
-        auto remaining=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        auto remaining=WindowLayout(hwnd,session.Snapshot().collections.front());
         Click(hwnd,remaining.cells[0].bounds);
         const auto add=Point(hwnd,remaining.cells[1].bounds);
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON|MK_CONTROL,add);
@@ -1495,7 +1515,7 @@ int main(int argc,char** argv){
         SendMessageW(hwnd,WM_KEYDOWN,VK_DELETE,0);
         Expect(order().size()==1,"failed multi-delete keeps selection so retry deletes the same group");
 
-        remaining=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        remaining=WindowLayout(hwnd,session.Snapshot().collections.front());
         const auto last=Point(hwnd,remaining.cells[0].bounds);
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,last);
         SendMessageW(hwnd,WM_KEYDOWN,VK_DELETE,0);
@@ -1525,7 +1545,7 @@ int main(int argc,char** argv){
         const auto hwnd=session.Handle();
         const auto order=[&]{std::vector<std::string> ids;for(const auto& item:session.Snapshot().collections.front().items)ids.push_back(item.id);return ids;};
         const auto initial=order();
-        auto layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        auto layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         const auto click=[&](std::size_t index,WPARAM modifiers){
             const auto p=Point(hwnd,layout.cells[index].bounds);
             SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON|modifiers,p);SendMessageW(hwnd,WM_LBUTTONUP,modifiers,p);
@@ -1541,7 +1561,7 @@ int main(int argc,char** argv){
             "Ctrl-selected discontiguous items move together in original order");
         Expect(dragFiles.commits==commits+1,"group drop commits exactly once");
         const auto committed=order();
-        layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,Point(hwnd,layout.cells[4].bounds));
         SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,Point(hwnd,layout.cells[0].bounds));
         SendMessageW(hwnd,WM_KEYDOWN,VK_ESCAPE,0);
@@ -1567,7 +1587,7 @@ int main(int argc,char** argv){
         targetCollection=session.Snapshot().collections.back().id;
         const auto movedPath=session.Snapshot().collections.front().items[0].path;
         const auto movedId=session.Snapshot().collections.front().items[0].id;
-        dropIntoOrganizer=true;layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        dropIntoOrganizer=true;layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,Point(hwnd,layout.cells[0].bounds));
         SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(-30,-30));Pump();
         const auto afterOrganizerDrop=order();
@@ -1577,12 +1597,18 @@ int main(int argc,char** argv){
             "a successful drop into another organizer moves the reference out of its source");
         Expect(std::filesystem::exists(std::filesystem::u8path(movedPath)),
             "moving a reference between organizers leaves the file at its original path");
-        targetAccepts=false;layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        targetAccepts=false;layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         const auto retainedId=order()[0];
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,Point(hwnd,layout.cells[0].bounds));
         SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(-30,-30));Pump();
-        Expect(order().size()==5&&order()[0]==retainedId&&destination->items.size()==1,
+        const auto* retainedDestination=organizer::Find(session.Snapshot(),targetCollection);
+        Expect(order().size()==5&&order()[0]==retainedId&&retainedDestination&&retainedDestination->items.size()==1,
             "a rejected target drop keeps the source reference");
+        const nlohmann::json restoreDragFixture={{"version",1},{"scope","organizer"},{"action","move-items"},{"targetCollectionId","default"},
+            {"itemIds",{retainedDestination->items.front().id}}};
+        Expect(session.HandleCommand(OrganizerWide(restoreDragFixture.dump()))&&order().size()==6&&
+            organizer::Find(session.Snapshot(),targetCollection)->items.empty(),"return the transferred item before testing six-item group drags");
+        layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         targetAccepts=true;dropIntoOrganizer=false;
         // Released over the desktop, the dragged icons leave the collection; the files stay.
         releasedOnDesktop=true;exported.clear();
@@ -1600,7 +1626,7 @@ int main(int argc,char** argv){
         // Dragged straight onto the desktop: the icon follows the pointer with
         // "移除" (as on the Dock) and the release takes it out.
         overDesktop=true;exported.clear();
-        layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         click(2,0);
         const auto ghostId=order()[2];const auto ghostPath=session.Snapshot().collections.front().items[2].path;
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,Point(hwnd,layout.cells[2].bounds));
@@ -1614,7 +1640,7 @@ int main(int argc,char** argv){
             !FindWindowW(L"LumeOrganizerDragIcon",nullptr),"releasing over the desktop removes the icon and its ghost");
         overDesktop=false;
         Expect(session.AddPaths({ghostPath}),"the second icon can be put back");
-        layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        layout=WindowLayout(hwnd,session.Snapshot().collections.front());
 
         click(0,0);click(2,MK_SHIFT);
         const auto beforeRange=order();
@@ -1624,7 +1650,7 @@ int main(int argc,char** argv){
         Expect(order()==std::vector<std::string>({beforeRange[3],beforeRange[4],beforeRange[0],beforeRange[1],beforeRange[2],beforeRange[5]}),
             "Shift-selected range moves as a stable ordered group");
 
-        layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         const auto beforeMarquee=order();
         const auto blank=Point(hwnd,{layout.viewport.x+1,layout.viewport.y+1,0,0});
         const auto end=Point(hwnd,{layout.cells[1].bounds.x+layout.cells[1].bounds.width-1,
@@ -1638,7 +1664,7 @@ int main(int argc,char** argv){
         Expect(order()==std::vector<std::string>({beforeMarquee[2],beforeMarquee[3],beforeMarquee[4],beforeMarquee[0],beforeMarquee[1],beforeMarquee[5]}),
             "blank-area marquee selection can be dragged as a group");
 
-        layout=LayoutOrganizer(420,392,session.Snapshot().collections.front());
+        layout=WindowLayout(hwnd,session.Snapshot().collections.front());
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,Point(hwnd,layout.cells[0].bounds));
         SendMessageW(hwnd,WM_MOUSEMOVE,MK_LBUTTON,Point(hwnd,layout.cells[4].bounds));
         const auto beforeReset=order();
@@ -1659,8 +1685,9 @@ int main(int argc,char** argv){
             "interaction references added");
         const auto root=session.Handle();
         const auto collection=[&]()->const organizer::Collection& {return *organizer::Find(session.Snapshot(),"default");};
-        auto layout=LayoutOrganizer(420,392,collection());
-        Expect(std::abs(layout.cells[0].bounds.width-57.4f)<.01f&&layout.cells[0].bounds.height>=90&&
+        const auto initialSize=ClientSizeInDip(root);
+        auto layout=WindowLayout(root,collection());
+        Expect(std::abs(layout.cells[0].bounds.width-30.8f)<.01f&&layout.cells[0].bounds.height>=90&&
                layout.viewport.y==65&&layout.cells[0].bounds.y==67,
             "70 percent icons keep their width and header spacing with room for multiline names");
         Click(root,layout.cells[0].bounds);
@@ -1685,12 +1712,12 @@ int main(int argc,char** argv){
         ReleaseDC(editor,editorDc);
         SetWindowTextW(editor,L"ａｂｃ 报告");
         OrganizerViewState filtered;filtered.searchOpen=true;filtered.filtered=true;filtered.query=u8"ａｂｃ 报告";filtered.visible={1};
-        layout=LayoutOrganizer(420,392,collection(),filtered);
+        layout=WindowLayout(root,collection(),filtered);
         SendMessageW(root,WM_LBUTTONDBLCLK,MK_LBUTTON,Point(root,layout.cells[0].bounds));
         Expect(opened.size()==3&&opened.back()==normalizedName.wstring()&&!Editor(root),
             "NFKC lowercase search hits map back to the original item and opening closes search");
 
-        layout=LayoutOrganizer(420,392,collection());
+        layout=WindowLayout(root,collection());
         SendMessageW(root,WM_LBUTTONDBLCLK,MK_LBUTTON,Point(root,layout.title));
         editor=Editor(root);Expect(editor!=nullptr,"heading double click begins collection rename");
         SetWindowTextW(editor,L"  学习资料  ");SendMessageW(editor,WM_KEYDOWN,VK_RETURN,0);
@@ -1708,7 +1735,7 @@ int main(int argc,char** argv){
 
         SendMessageW(root,WM_COMMAND,6,0);
         Expect(collection().layout==organizer::Layout::List,"native menu list command persists");
-        layout=LayoutOrganizer(420,392,collection());
+        layout=WindowLayout(root,collection());
         Expect(layout.cells[0].bounds.height==42&&layout.cells[1].bounds.y-layout.cells[0].bounds.y==46,
             "source list rows use 42 pixels and a 4-pixel gap");
         SendMessageW(root,WM_COMMAND,4,0);
@@ -1729,11 +1756,11 @@ int main(int argc,char** argv){
         Expect(collection().iconScale==savedScale,"removed right click icon size command no longer changes settings");
         SendMessageW(root,WM_COMMAND,200,0);
         SendMessageW(root,WM_COMMAND,5,0);
-        layout=LayoutOrganizer(420,392,collection());
+        layout=WindowLayout(root,collection());
         Click(root,layout.search);
         Expect(collection().mode==organizer::Mode::Expanded&&Editor(root),"search works in the expanded organizer");
         GetWindowRect(root,&rectangle);
-        Expect(MulDiv(rectangle.right-rectangle.left,96,dpi)==420,"temporary search uses expanded default width");
+        Expect(MulDiv(rectangle.right-rectangle.left,96,dpi)==initialSize.cx,"temporary search uses expanded default width");
 
         SendMessageW(root,WM_COMMAND,3,0);
         Expect(session.Snapshot().collections.size()==2,"native create command adds a collection");
@@ -1745,7 +1772,7 @@ int main(int argc,char** argv){
             "collection additions remain scoped");
         SetFocus(second);Pump();
         GetWindowRect(root,&rectangle);
-        Expect(!Editor(root)&&MulDiv(rectangle.right-rectangle.left,96,dpi)==420&&collection().mode==organizer::Mode::Expanded,
+        Expect(!Editor(root)&&MulDiv(rectangle.right-rectangle.left,96,dpi)==initialSize.cx&&collection().mode==organizer::Mode::Expanded,
             "focus loss closes search without changing organizer geometry");
         session.HandlePage(PageCommand::OrganizerDisable);
         Expect(!session.Running()&&!session.Handle(secondId)&&OrganizerIconCache::ActiveWorkers()==0,

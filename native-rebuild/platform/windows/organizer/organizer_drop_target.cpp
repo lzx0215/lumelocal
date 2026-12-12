@@ -132,10 +132,31 @@ struct ShellShortcut final {
     std::wstring folder, file;
 };
 
-DWORD AllowedEffect(DWORD allowed) noexcept {
+DWORD AllowedEffect(DWORD allowed, bool moveFiles, DWORD keys) noexcept {
+    if (moveFiles) {
+        // Never move originals if the source forbids moving or the user is
+        // explicitly asking for a copy/link.
+        return (allowed & DROPEFFECT_MOVE) && !(keys & (MK_CONTROL | MK_ALT)) ? DROPEFFECT_MOVE : DROPEFFECT_NONE;
+    }
     if (allowed & DROPEFFECT_LINK) return DROPEFFECT_LINK;
     if (allowed & DROPEFFECT_COPY) return DROPEFFECT_COPY;
     return DROPEFFECT_NONE;
+}
+
+void ReportMoveEffect(IDataObject* data, const wchar_t* formatName, DWORD value) {
+    const auto format = RegisterClipboardFormatW(formatName);
+    if (!format || !data) return;
+    FORMATETC fmt{static_cast<CLIPFORMAT>(format), nullptr, DVASPECT_CONTENT, -1, TYMED_HGLOBAL};
+    Medium medium;
+    medium.value.hGlobal = GlobalAlloc(GMEM_MOVEABLE, sizeof(value));
+    if (!medium.value.hGlobal) return;
+    medium.value.tymed = TYMED_HGLOBAL;
+    {
+        GlobalLockGuard memory(medium.value.hGlobal);
+        if (!memory.data) return;
+        std::memcpy(memory.data, &value, sizeof(value));
+    }
+    data->SetData(&fmt, &medium.value, FALSE);
 }
 
 bool ClientPixels(HWND window, POINTL screen, POINT& result) noexcept {
@@ -303,6 +324,7 @@ struct Callbacks final {
     OrganizerDropTarget::Feedback feedback;
     OrganizerDropTarget::Drop drop;
     bool shellLocations = false;
+    bool moveFiles = false;
 };
 
 class DropTarget final : public IDropTarget {
@@ -356,7 +378,7 @@ public:
         return remaining;
     }
 
-    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD, POINTL screen, DWORD* effect) override {
+    HRESULT STDMETHODCALLTYPE DragEnter(IDataObject* data, DWORD keys, POINTL screen, DWORD* effect) override {
         CallGuard guard(*this);
         if (!effect) return E_POINTER;
         const DWORD allowed = std::exchange(*effect, DROPEFFECT_NONE);
@@ -366,7 +388,7 @@ public:
         try {
             const bool positioned = ClientPixels(window_, screen, point_);
             valid_ = ReadPayload(data, count_, nullptr, callbacks_ && callbacks_->shellLocations) && positioned;
-            DWORD selected = valid_ ? AllowedEffect(allowed) : DROPEFFECT_NONE;
+            DWORD selected = valid_ ? AllowedEffect(allowed, callbacks_ && callbacks_->moveFiles, keys) : DROPEFFECT_NONE;
             if (!Notify(OrganizerDropFeedback::Phase::Enter, selected != DROPEFFECT_NONE)) {
                 valid_ = false;
                 selected = DROPEFFECT_NONE;
@@ -389,13 +411,13 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE DragOver(DWORD, POINTL screen, DWORD* effect) override {
+    HRESULT STDMETHODCALLTYPE DragOver(DWORD keys, POINTL screen, DWORD* effect) override {
         CallGuard guard(*this);
         if (!effect) return E_POINTER;
         const DWORD allowed = std::exchange(*effect, DROPEFFECT_NONE);
         if (!window_ || !hovering_) return S_OK;
         if (!ClientPixels(window_, screen, point_)) valid_ = false;
-        DWORD selected = valid_ ? AllowedEffect(allowed) : DROPEFFECT_NONE;
+        DWORD selected = valid_ ? AllowedEffect(allowed, callbacks_ && callbacks_->moveFiles, keys) : DROPEFFECT_NONE;
         if (!Notify(OrganizerDropFeedback::Phase::Over, selected != DROPEFFECT_NONE)) {
             valid_ = false;
             selected = DROPEFFECT_NONE;
@@ -416,7 +438,7 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD, POINTL screen, DWORD* effect) override {
+    HRESULT STDMETHODCALLTYPE Drop(IDataObject* data, DWORD keys, POINTL screen, DWORD* effect) override {
         CallGuard guard(*this);
         if (!effect) { EndDrag(); return E_POINTER; }
         const DWORD allowed = std::exchange(*effect, DROPEFFECT_NONE);
@@ -425,11 +447,18 @@ public:
         try {
             std::vector<std::string> paths;
             std::size_t count = 0;
-            const auto candidate = AllowedEffect(allowed);
+            const auto candidate = AllowedEffect(allowed, callbacks_ && callbacks_->moveFiles, keys);
             if (candidate && ClientPixels(window_, screen, point_) && ReadPayload(data, count, &paths, callbacks_ && callbacks_->shellLocations)) {
                 const auto callbacks = callbacks_;
-                // 回调可以销毁适配器；成功导入仍返回原本许可的 LINK/COPY。
-                if (window_ && callbacks && callbacks->drop && callbacks->drop(paths, point_)) selected = candidate;
+                if (window_ && callbacks && callbacks->drop && callbacks->drop(paths, point_)) {
+                    if (candidate == DROPEFFECT_MOVE) {
+                        // Optimized Shell move: the target already moved the
+                        // files. Never ask the source to delete the paths.
+                        ReportMoveEffect(data, CFSTR_PERFORMEDDROPEFFECT, DROPEFFECT_NONE);
+                        ReportMoveEffect(data, CFSTR_LOGICALPERFORMEDDROPEFFECT, DROPEFFECT_MOVE);
+                        selected = (allowed & DROPEFFECT_COPY) ? DROPEFFECT_COPY : DROPEFFECT_NONE;
+                    } else selected = candidate;
+                }
             }
         } catch (...) { selected = DROPEFFECT_NONE; }
         const auto helper = helper_;
@@ -492,14 +521,14 @@ struct OrganizerDropTarget::Impl final {
 OrganizerDropTarget::OrganizerDropTarget() = default;
 OrganizerDropTarget::~OrganizerDropTarget() { Detach(); }
 
-bool OrganizerDropTarget::Attach(HWND window, Feedback feedback, Drop drop, bool shellLocations) {
+bool OrganizerDropTarget::Attach(HWND window, Feedback feedback, Drop drop, bool shellLocations, bool moveFiles) {
     if (!window || !drop || GetWindowThreadProcessId(window, nullptr) != GetCurrentThreadId()) return false;
     Detach();
     if (impl_) return false;
     try {
         auto ole = std::make_shared<OleLease>();
         if (FAILED(ole->result)) return false;
-        auto callbacks = std::make_shared<Callbacks>(Callbacks{std::move(feedback), std::move(drop), shellLocations});
+        auto callbacks = std::make_shared<Callbacks>(Callbacks{std::move(feedback), std::move(drop), shellLocations, moveFiles});
         auto impl = std::make_unique<Impl>();
         impl->target = new DropTarget(window, std::move(ole), std::move(callbacks));
         if (FAILED(static_cast<DropTarget*>(impl->target)->Register())) return false;

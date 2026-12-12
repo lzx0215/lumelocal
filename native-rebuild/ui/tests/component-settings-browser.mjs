@@ -69,10 +69,8 @@ function nativePayload() {
   const initial=[
     {version:1,type:'app-settings-state',revision:1,language:'zh-CN',balancedMode:true,autostart:false,
       busy:false,error:'',update:{status:'idle',version:'',progress:0}},
-    {version:1,type:'account-state',revision:1,status:'signed-out',busy:false,error:'',profile:null},
     {version:1,type:'wallpaper-state',revision:1,status:'idle',error:'',loadStatus:'fresh',
-      playerAvailable:true,catalogStatus:'ready',catalogError:'',likedIds:[],catalog:[],library:[],displays:[],
-      download:{id:'',status:'idle',received:0,total:0,error:''},pauseFullscreen:false},
+      playerAvailable:true,library:[],displays:[],pauseFullscreen:false},
   ];
   for(const message of [...initial,...Object.values(messages).flatMap(Object.values)])
     assert.equal(validHostMessage(message),true,`模拟宿主消息必须通过真实协议校验：${JSON.stringify(message)}`);
@@ -134,7 +132,7 @@ function installNativeFixture({messages,initial}) {
         const snapshot=organizerSnapshots[Number(match[1])-1];
         if(snapshot)receive(snapshot);
         else unexpected.push(command);
-      } else if(command?.action==='snapshot'&&['app-settings','account'].includes(command.scope)) {
+      } else if(command?.action==='snapshot'&&command.scope==='app-settings') {
         queueMicrotask(()=>receive(initial.find(message=>message.type===`${command.scope}-state`)));
       } else if(!['v1|window|dropzone-none','v1|window|drag'].includes(command))unexpected.push(command);
     },

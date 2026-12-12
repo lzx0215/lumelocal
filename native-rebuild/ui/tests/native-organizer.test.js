@@ -173,7 +173,7 @@ test('organizer validates selected collection data separately from the module sw
   assert.equal(validHostMessage({...legacy,title:files.title,count:files.count}),false);
   unsubscribe();
 });
-test('organizer settings explain reference-only removal and confirmed state',()=>{
+test('organizer settings distinguish real file returns from legacy reference removal',()=>{
   const state=reduce(initialState(),{type:'host',message:message({enabled:true,running:true,count:7,locked:true,material:'frosted-glass',width:520,height:400})});
   const html=organizerPage(state);
   assert.doesNotMatch(html,/data-action="organizer-toggle"/);
@@ -183,6 +183,8 @@ test('organizer settings explain reference-only removal and confirmed state',()=
   assert.match(details,/显示方式.*折叠或展开.*列表或图标/);
   assert.match(details,/右键图标.*删除设置.*移出收纳.*保留原文件/);
   assert.match(details,/删除图标.*确认.*回收站/);
+  assert.match(details,/拖入文件、文件夹或快捷方式会移动原件/);
+  assert.match(details,/送回公共桌面/);
   assert.doesNotMatch(html,/未接入/);
   const pending=reduce(state,{type:'request',scope:'organizer'});
   assert.match(card({id:'organizer',title:'图标收纳'},pending,true),/data-action="organizer-toggle" disabled/);
@@ -190,6 +192,24 @@ test('organizer settings explain reference-only removal and confirmed state',()=
   const closed=reduce(pending,{type:'host',message:message({enabled:false,running:false,result:'applied',saved:true,loadStatus:'loaded'})});
   assert.match(organizerNotice(closed,{previousStatus:'saving'}),/已关闭/);
   assert.equal(organizerNotice(closed,{previousStatus:'saved'}),null,'no repeated close notice on routine snapshots');
+});
+test('stored files, legacy references and uncollected desktop files are distinct in the picker protocol',()=>{
+  const item={id:'fa000000-0000-4000-8000-000000000001',name:'test.txt',kind:'file',collectionId:'default',pinned:false};
+  const collection={id:'default',title:'桌面收纳',enabled:false,running:false,count:1,legacyCount:1};
+  const snapshot=message({count:1,collections:[collection],items:[{...item,managed:false}]});
+  assert.equal(validHostMessage(snapshot),true);
+  assert.equal(validHostMessage({...snapshot,items:[{...item,collectionId:'',managed:false}]}),true);
+  assert.equal(validHostMessage({...snapshot,items:[{...item,collectionId:'',managed:true}]}),false);
+  assert.equal(validHostMessage({...snapshot,collections:[{...collection,legacyCount:2}]}),false);
+  assert.equal(initialState().organizer.collectNew,false);
+  const html=organizerPage(reduce(initialState(),{type:'host',message:snapshot}));
+  assert.match(html,/打开收纳文件夹/);
+  assert.match(html,/移入本框旧项目（1）/);
+  const bridge=createBridge({postMessage(){}});
+  for(const action of ['open-folder','collect-references']){
+    assert.equal(bridge.organizer(action,{collectionId:'default'}),true);
+    assert.equal(bridge.organizer(action,{collectionId:'../test'}),false);
+  }
 });
 
 test('organizer settings omit collected-item statistics while retaining controls and native counts',()=>{

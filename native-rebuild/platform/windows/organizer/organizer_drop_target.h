@@ -17,7 +17,7 @@ struct OrganizerDropFeedback {
 };
 
 // Attach、Detach 和析构必须在 HWND 所属线程执行；回调也在此线程执行。
-// point 为客户区物理像素，路径为 UTF-8；这里只导入引用，不操作文件。
+// point 为客户区物理像素，路径为 UTF-8。由回调执行持久化。
 class OrganizerDropTarget final {
 public:
     using Feedback = std::function<void(const OrganizerDropFeedback&)>;
@@ -28,7 +28,9 @@ public:
     OrganizerDropTarget& operator=(const OrganizerDropTarget&) = delete;
     // shellLocations: virtual shell items without a file (回收站, 此电脑, 控制面板)
     // are accepted as shortcuts from ShellLocationShortcut; otherwise skipped.
-    bool Attach(HWND, Feedback, Drop, bool shellLocations = false);
+    // Only file-backed organizer folders perform the move themselves. Other
+    // clients (Dock, launchpad and island) keep their existing reference drops.
+    bool Attach(HWND, Feedback, Drop, bool shellLocations = false, bool moveFiles = false);
     void Detach();
 private:
     struct Impl;

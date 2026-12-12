@@ -80,6 +80,8 @@ export function validOrganizerCommand(action, fields = {}) {
         validRuleFields(fields.presets, fields.extensions);
     case 'detach-tab':
     case 'show-collection':
+    case 'open-folder':
+    case 'collect-references':
       return exactKeys(fields, ['collectionId']) && validOrganizerId(fields.collectionId);
     case 'update-rule':
       return exactKeys(fields, ['id', 'name', 'collectionId', 'enabled', 'presets', 'extensions']) &&
@@ -124,11 +126,12 @@ export function validOrganizerItems(items, collectionIds) {
   if (!Array.isArray(items)) return false;
   const ids = new Set();
   for (const item of items) {
-    if (!exactKeys(item, ['id', 'name', 'kind', 'collectionId', 'pinned']) ||
+    if (!exactKeys(item, ['id', 'name', 'kind', 'collectionId', 'pinned'], ['managed']) ||
       !validUuid(item.id) || ids.has(item.id) ||
       typeof item.name !== 'string' || item.name.length === 0 ||
       !['file', 'folder', 'shortcut'].includes(item.kind) ||
-      !validOrganizerId(item.collectionId) || !collectionIds.has(item.collectionId) ||
+      (Object.hasOwn(item,'managed') && typeof item.managed!=='boolean') ||
+      !(item.collectionId==='' && item.managed===false || validOrganizerId(item.collectionId) && collectionIds.has(item.collectionId)) ||
       typeof item.pinned !== 'boolean') return false;
     ids.add(item.id);
   }

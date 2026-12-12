@@ -431,16 +431,17 @@ export function validHostMessage(m) {
       (Object.hasOwn(m,"showNames")&&typeof m.showNames!=="boolean"))return false;
     const title=value=>typeof value==="string"&&value.length>0&&[...value].length<=organizerMaxTitleLength;
     const collapsed=m.mode==="collapsed";
-    if(!validWidgetState(m,collapsed?44:216,120,["","runtime","save","rollback","editor","open","invalid","target","recycle","limit"],1200,720) ||
+    if(!validWidgetState(m,collapsed?44:216,120,["","runtime","save","rollback","editor","open","invalid","target","recycle","limit","storage","move","access","conflict","cross-volume"],1200,720) ||
       (collapsed && (m.width!==260 || m.height!==44)) || !title(m.title) ||
       !integerIn(m.count,0,Number.MAX_SAFE_INTEGER) || !["expanded","collapsed"].includes(m.mode) || !["icons","list"].includes(m.layout) ||
       !Array.isArray(m.collections) || m.collections.length<1 || m.collections.length>organizerMaxCollections)return false;
     const ids=new Set();
     for(const collection of m.collections) {
-      if(!exactKeys(collection,["id","title","enabled","running","count"],["windowHidden"]) ||
+      if(!exactKeys(collection,["id","title","enabled","running","count"],["windowHidden","legacyCount"]) ||
         !organizerCollectionId(collection.id) ||
         ids.has(collection.id) || !title(collection.title) || typeof collection.enabled!=="boolean" ||
         typeof collection.running!=="boolean" || !integerIn(collection.count,0,Number.MAX_SAFE_INTEGER) ||
+        (Object.hasOwn(collection,"legacyCount") && !integerIn(collection.legacyCount,0,collection.count)) ||
         (Object.hasOwn(collection,"windowHidden")&&(collection.windowHidden!==true||collection.running)))return false;
       ids.add(collection.id);
     }

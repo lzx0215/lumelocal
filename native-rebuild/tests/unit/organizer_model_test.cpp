@@ -104,6 +104,48 @@ int main(){
     files.fail=false;Expect(store.Save("organizer.json",state)&&files.data["organizer.json.corrupt"]==before,"invalid primary is isolated before save");
     State decoded;
     {
+        auto old=nlohmann::json::parse(encoded);
+        old["newEntries"]={{"enabled",true},{"seeded",true}};
+        auto current=state;
+        Expect(!Defaults().collectNewFiles&&Decode(old.dump(),current,key)&&
+            current.newEntries.enabled&&!current.collectNewFiles,"old reference collection never grants file move permission");
+        std::string text;current.collectNewFiles=true;
+        Expect(Encode(current,text)&&Decode(text,current,key)&&current.collectNewFiles,
+            "explicit permission to move future files survives restart");
+        old["collectNewFiles"]=1;
+        Expect(!Decode(old.dump(),current,key),"invalid file-move consent is rejected");
+        current.collectNewFiles=false;
+        Expect(Encode(current,text)&&!nlohmann::json::parse(text).contains("collectNewFiles")&&
+            Decode(text,current,key)&&!current.collectNewFiles,"turning off auto-moves restores the safe default");
+    }
+    {
+        DesktopArrivals arrivals;
+        const auto entry=[&](unsigned number,std::string path){
+            return DesktopEntry{{id(number),std::move(path),{},ItemKind::File},false,false,".txt"};
+        };
+        const auto original=entry(601,"C:\\Desktop\\original.txt"),later=entry(602,"C:\\Desktop\\later.txt");
+        const auto restored=entry(603,"C:\\Desktop\\returned.txt");
+        DesktopSnapshot snapshot{{original},true};
+        Expect(arrivals.Observe({{},false},key).empty()&&arrivals.Observe(snapshot,key).empty(),
+            "first complete desktop snapshot after enabling is only a baseline");
+        snapshot.entries[0]=entry(604,"c:\\DESKTOP\\original.txt");snapshot.entries.push_back(later);
+        snapshot.entries.push_back(later);
+        const auto added=arrivals.Observe(snapshot,key);
+        Expect(added.size()==1&&added.front().item.path==later.item.path&&added.front().targetExtension==".txt"&&
+            arrivals.Observe(snapshot,key).empty(),"only fresh paths are reported once with classification data");
+        arrivals.Ignore(restored.item.path,key);
+        Expect(arrivals.Observe(snapshot,key).empty(),"an older queued snapshot may omit the returned file");
+        snapshot.entries.push_back(restored);
+        Expect(arrivals.Observe(snapshot,key).empty(),"dragging a file out never immediately puts it back into a box");
+        Expect(arrivals.Observe({{},false},key).empty()&&arrivals.Observe(snapshot,key).empty(),
+            "partial scans neither create moves nor erase the previous desktop baseline");
+        snapshot.entries.pop_back();arrivals.Observe(snapshot,key);
+        snapshot.entries.push_back(restored);
+        Expect(arrivals.Observe(snapshot,key).size()==1,"a later new file reusing the removed path is eligible again");
+        arrivals.Reset();snapshot.entries.push_back(entry(605,"C:\\Desktop\\while-off.txt"));
+        Expect(arrivals.Observe(snapshot,key).empty(),"re-enabling or restarting never moves files created while off");
+    }
+    {
         auto scaled=state;scaled.collections.front().iconScale=120;scaled.collections.front().iconSpacing=24;
         scaled.collections.front().showNames=false;scaled.collections.front().bounds=Bounds{0,0,120,216};
         std::string text;Expect(Encode(scaled,text)&&Decode(text,decoded,key)&&decoded.collections.front().iconScale==120&&

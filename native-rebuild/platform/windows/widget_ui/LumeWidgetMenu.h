@@ -17,11 +17,12 @@ public:
 	static UINT ShowRadial(HWND owner, POINT position, bool frosted, bool none = false);
 	struct Action { std::wstring label; UINT command=0; bool enabled=true; };
     static constexpr UINT OrganizerRemoveIcon=13, OrganizerDeleteIcon=14, OrganizerMoveNew=15, OrganizerDetachTab=16,
-                          OrganizerDeleteCollection=17, OrganizerMoveFirst=200, OrganizerMaterialNone=93;
+                          OrganizerDeleteCollection=17, OrganizerOpenFolder=18, OrganizerCollectSelected=19,
+                          OrganizerMoveFirst=200, OrganizerMaterialNone=93;
     static UINT ShowOrganizer(HWND, POINT, bool collapsed, bool list, bool frosted, bool locked,
                               bool canDelete = false, bool canRemove = false, bool none = false,
                               const std::vector<Action>& moveTargets = {}, bool canDetach = false,
-                              bool canDeleteCollection = false);
+                              bool canDeleteCollection = false, bool canCollectSelected = false);
     // 50 edit, 51 delete, 52 new task, 53 new checklist; other widget commands unchanged.
     static UINT ShowTodayTodo(HWND, POINT, bool item, bool writable, bool canCreate, bool frosted, bool locked, bool solid = false, bool none = false);
     static UINT ShowNotes(HWND owner, POINT position, bool frosted, bool locked);

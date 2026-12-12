@@ -1049,8 +1049,9 @@ struct DesktopApplication::State {
     }
     bool ObserveGame(const window_layer::Context& state) {
         if(exiting)return false;
-        const bool idle=gamePolicy.Observe(state,GetTickCount64());
-        wallpaper.SetGameIdle(idle);
+        const bool desktop=gamePolicy.BackgroundIdle() && !state.foreignForeground && BalancedGamePolicy::ExplorerDesktop(state.foreground);
+        const bool idle=gamePolicy.Observe(state,GetTickCount64(),desktop);
+        wallpaper.SetGameIdle(gamePolicy.BackgroundIdle());
         // Keep a manager visible on another screen usable. Only suspend a
         // covered manager, and wake it immediately on Alt+Tab.
         const HWND manager=window.Handle();

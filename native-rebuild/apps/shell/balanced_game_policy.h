@@ -14,14 +14,24 @@ public:
         for(const auto& path:paths) gamePrograms.push_back(std::filesystem::u8path(path).wstring());
         gameForeground=nullptr;
     }
-    bool Observe(const platform::windows::window_layer::Context& state,ULONGLONG now) {
+    // A taskbar, Start menu or a temporary loss of focus is not an explicit
+    // return to the desktop. Explorer's shell window or its desktop icon host is.
+    static bool ExplorerDesktop(HWND foreground) {
+        const HWND root=foreground?GetAncestor(foreground,GA_ROOT):nullptr;
+        return root && platform::windows::window_layer::ShellDesktop(root) &&
+            (root==GetShellWindow() || FindWindowExW(root,nullptr,L"SHELLDLL_DefView",nullptr));
+    }
+    bool Observe(const platform::windows::window_layer::Context& state,ULONGLONG now,bool desktopForeground) {
         inFront=balancedEnabled && state.foreignForeground &&
             (state.exclusive || !state.fullscreen.empty() || SelectedGame(state.foreground));
-        if(inFront) resumeDesktopAt=now+2000;
-        idle=balancedEnabled && (inFront || (idle && now<resumeDesktopAt));
-        return idle;
+        if(inFront) {resumeBackgroundAt=now+2000;widgetsIdle=true;}
+        backgroundIdle=balancedEnabled && (inFront || (backgroundIdle && now<resumeBackgroundAt));
+        if(!backgroundIdle || (desktopForeground && !state.foreignForeground && !state.exclusive && state.fullscreen.empty()))
+            widgetsIdle=false;
+        return widgetsIdle;
     }
     bool InFront() const {return inFront;}
+    bool BackgroundIdle() const {return backgroundIdle;}
 private:
     bool SelectedGame(HWND foreground) {
         if(gamePrograms.empty() || !foreground)return false;
@@ -39,10 +49,10 @@ private:
         }
         return selectedGame;
     }
-    bool balancedEnabled=true,idle=false,inFront=false,selectedGame=false;
+    bool balancedEnabled=true,backgroundIdle=false,widgetsIdle=false,inFront=false,selectedGame=false;
     HWND gameForeground=nullptr;
     DWORD gamePid=0;
-    ULONGLONG resumeDesktopAt=0;
+    ULONGLONG resumeBackgroundAt=0;
     std::vector<std::wstring> gamePrograms;
 };
 }

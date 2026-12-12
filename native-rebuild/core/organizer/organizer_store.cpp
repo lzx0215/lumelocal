@@ -114,6 +114,7 @@ bool Encode(const State& state,std::string& output){
             collections.push_back(std::move(row));
         }
         Json document{{"version",2},{"collections",std::move(collections)}};
+        if(state.collectNewFiles)document["collectNewFiles"]=true;
         // Written only when set, as above.
         Json retired=Json::array();
         if(state.applicationsRetired)retired.push_back("applications");
@@ -156,10 +157,14 @@ bool Decode(std::string_view text,State& output,const TextKey& pathKey){
                 throw std::runtime_error("organizer duplicate key");
             return true;
         });
-        if(!HasKeys(value,{"version","collections"},{"retiredDesktop","newEntries","rules"})||value.value("version",0)!=2)return false;
+        if(!HasKeys(value,{"version","collections"},{"retiredDesktop","newEntries","rules","collectNewFiles"})||value.value("version",0)!=2)return false;
         const auto& rows=value.at("collections");
         if(!rows.is_array()||rows.empty()||rows.size()>MaxCollections)return false;
         State state;std::set<std::string> collectionIds;
+        if(value.contains("collectNewFiles")){
+            if(!value.at("collectNewFiles").is_boolean())return false;
+            state.collectNewFiles=value.at("collectNewFiles").get<bool>();
+        }
         if(value.contains("newEntries")){
             const auto& row=value.at("newEntries");
             if(!HasKeys(row,{"enabled","seeded"},{"collection","ignored"})||!row.at("enabled").is_boolean()||

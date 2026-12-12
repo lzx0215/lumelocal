@@ -122,7 +122,8 @@ organizer::DesktopSnapshot ReadDesktop(const std::atomic_bool& stop,const std::v
 }
 }
 struct DesktopOrganizerSource::Impl {
-    Impl(HINSTANCE instance,Receive receive,std::vector<std::wstring> roots):instance(instance),receive(std::move(receive)),roots(std::move(roots)){}
+    Impl(HINSTANCE instance,Receive receive,std::vector<std::wstring> roots,std::wstring collectionRoot):
+        instance(instance),receive(std::move(receive)),roots(std::move(roots)),collectionRoot(std::move(collectionRoot)){}
     ~Impl(){Stop();}
     static LRESULT CALLBACK Procedure(HWND hwnd,UINT message,WPARAM w,LPARAM l){
         auto* self=reinterpret_cast<Impl*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
@@ -156,6 +157,12 @@ struct DesktopOrganizerSource::Impl {
             PIDLIST_ABSOLUTE pidl=nullptr;SHParseDisplayName(root.c_str(),nullptr,&pidl,0,nullptr);if(pidl)identifiers.push_back(pidl);
         }
         std::vector<SHChangeNotifyEntry> registrations;for(const auto id:identifiers)registrations.push_back({id,FALSE});
+        if(!collectionRoot.empty()){
+            PIDLIST_ABSOLUTE pidl=nullptr;
+            if(SUCCEEDED(SHParseDisplayName(collectionRoot.c_str(),nullptr,&pidl,0,nullptr))&&pidl){
+                identifiers.push_back(pidl);registrations.push_back({pidl,TRUE});
+            }
+        }
         if(!registrations.empty())watch=SHChangeNotifyRegister(window,SHCNRF_ShellLevel|SHCNRF_InterruptLevel,
             SHCNE_CREATE|SHCNE_DELETE|SHCNE_MKDIR|SHCNE_RMDIR|SHCNE_RENAMEITEM|SHCNE_RENAMEFOLDER|SHCNE_UPDATEDIR|SHCNE_ATTRIBUTES,
             Changed,static_cast<int>(registrations.size()),registrations.data());
@@ -182,11 +189,12 @@ struct DesktopOrganizerSource::Impl {
         latest.reset();requested=false;
     }
     HINSTANCE instance;Receive receive;HWND window=nullptr;ULONG watch=0;
-    const std::vector<std::wstring> roots;
+    const std::vector<std::wstring> roots;const std::wstring collectionRoot;
     std::atomic_bool stop{true};std::thread worker;std::mutex mutex;std::condition_variable wake;
     bool requested=false;std::optional<organizer::DesktopSnapshot> latest;
 };
-DesktopOrganizerSource::DesktopOrganizerSource(HINSTANCE instance,Receive receive,std::vector<std::wstring> roots):impl_(std::make_unique<Impl>(instance,std::move(receive),std::move(roots))){}
+DesktopOrganizerSource::DesktopOrganizerSource(HINSTANCE instance,Receive receive,std::vector<std::wstring> roots,std::wstring collectionRoot):
+    impl_(std::make_unique<Impl>(instance,std::move(receive),std::move(roots),std::move(collectionRoot))){}
 DesktopOrganizerSource::~DesktopOrganizerSource()=default;
 bool DesktopOrganizerSource::Start(){return impl_->Start();}
 void DesktopOrganizerSource::Refresh(){if(impl_->window)impl_->Request();}
